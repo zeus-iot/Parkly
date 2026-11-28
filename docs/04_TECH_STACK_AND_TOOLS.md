@@ -12,7 +12,8 @@
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        PARKLY TECHNOLOGY STACK                         │
 ├─────────────────────┬──────────────────────────────────────────────────┤
-│ Mobile Driver App   │ React Native 0.79.1, Expo SDK 54, React 19.0.0  │
+│ Mobile Driver App   │ React Native 0.81.5, Expo SDK 54, React 19.1.0  │
+│ Mobile Host App     │ React Native 0.81.5, Expo SDK 54, React 19.1.0  │
 │ Host Web Dashboard  │ React 18+, Vite, TypeScript, Recharts, CSS Vars  │
 │ Admin Portal        │ React 18+, Vite, TypeScript, Recharts            │
 │ Backend Runtime     │ Node.js 20 LTS (Active), TypeScript 5.4+         │
@@ -32,21 +33,26 @@
 ## 2. Frontend Applications
 
 ### 2.1 Driver Mobile App (`apps/mobile`)
-* **Framework**: React Native `0.79.1` with **Expo SDK 54** and **React 19.0.0**.
-* **State Management**: **Zustand** (`auth.store`, `driver.store`, `search.store`, `host.store`, `kyc.store`) + local offline cache utilities (`AsyncStorage` / `SecureStore`) for zero-crash fallback mode.
-* **Navigation**: **Expo Router v6** (`apps/mobile/app/` file-based tabs & stack routing), including **Driver KYC** (`profile/driver-kyc`), **Private Residential Space Listing** (`host/spaces`), and **Host KYC & Plot Proof** (`host/kyc`).
-* **Media & Gate Tools**: `expo-image-picker` for camera/gallery KYC & plot photo capture, custom SVG QR pass (`QrPassSvg`) + backup 4-digit Gate PIN, live check-in / leaving-soon / check-out session controls, and `expo-notifications` local checkout reminders.
-* **Maps & Geolocation**: `expo-location`, `maplibre-gl` (web map stage) & `react-native-maps` / custom styled fallback.
+* **Framework**: React Native `0.81.5` with **Expo SDK 54** and **React 19.1.0** (`com.zeustechnologies.parkly`, scheme `parkly://`).
+* **State Management**: **Zustand** (`auth.store`, `driver.store`, `search.store`, `kyc.store`) + isolated local offline cache (`@parkly/` / `@parkly_sec/`).
+* **Navigation**: **Expo Router v6** (`apps/mobile/app/` file-based tabs & stack routing), focused strictly on drivers: Discovery, Map, AI Concierge, Bookings, QR/PIN Pass, Check-In/Leaving, Vehicles, and **Driver KYC** (`profile/driver-kyc`).
+* **Media & Gate Tools**: `expo-image-picker` for Driver KYC / RC Book capture, custom SVG QR pass (`QrPassSvg`) + backup 4-digit Gate PIN, live check-in / leaving-soon / check-out session controls, and `expo-notifications` local checkout reminders.
+* **Maps & Geolocation**: `expo-location`, `maplibre-gl` (web map stage) & `@maplibre/maplibre-react-native`.
 * **UI Components**: Crisp light Harbor Navy & Crimson mobile design system defined in `apps/mobile/src/constants/theme.ts`.
 * **Authentication**: Passwordless Phone + 6-digit OTP verification with local dev quick-fill.
 
-### 2.2 Host Web Dashboard (`apps/host-dashboard`)
+### 2.2 Host Mobile App (`apps/host-mobile`)
+* **Framework**: React Native `0.81.5` with **Expo SDK 54** and **React 19.1.0** (`com.zeustechnologies.parkly.host`, scheme `parkly-host://`).
+* **State Management**: **Zustand** (`hostAuth.store`, `hostSpaces.store`, `hostBookings.store`, `hostKyc.store`, `hostRevenue.store`) + isolated storage (`@parkly_host_cache/`, `@parkly_host_sec/`, `host_access_token` / `host_refresh_token`).
+* **Key Capabilities**: Partner OTP + `POST /auth/become-host` onboarding, Host Command KPIs (Active Parked, Arriving Next 60m, Leaving Soon Alerts, Available Balance), **Gate Handshake** (4-digit Gate PIN & QR token verification, Check In, Confirm Exit & Check Out with 10m grace / overstay settlement), **My Spaces** (private driveways, apartment bays, gated compounds, commercial lots, GPS pin, plot photos, pause/resume), **Host KYC**, and **Revenue & Payouts**.
+
+### 2.3 Host Web Dashboard (`apps/host-dashboard`)
 * **Framework**: React 18 with **Vite** (port `3001`).
 * **Styling**: Custom CSS variables implementing Parkly Navy (`#0A1425`) and Crimson (`#EF010C`) tokens (`apps/host-dashboard/src/index.css`).
 * **Key Capabilities**: Commercial & Private Residential space creation (`spaceType`, `entryInstructions`, plot photos), **Gate Arrival & Exit Verification (QR Pass or 4-Digit Gate PIN)**, inline **Check In / Confirm Exit & Check Out** with overstay display, live **"Leaving Soon"** notices, and **Recharts** revenue/occupancy trends.
 * **State & API**: Zustand + Axios client with JWT interceptors (`apps/host-dashboard/src/utils/apiClient.ts`).
 
-### 2.3 Admin Portal (`apps/admin-portal`)
+### 2.4 Admin Portal (`apps/admin-portal`)
 * **Framework**: React 18 + Vite (port `3002`).
 * **Key Capabilities**: 
   - **3-Tab Review Team Verification Console** (`Verifications.tsx`): Review & approve/reject **Driver KYC** (DL, Vehicle Reg, RC Book, Govt ID), **Host KYC** (Owner ID, ownership deed, plot photos), and **Private/Commercial Parking Plots**.

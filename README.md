@@ -62,8 +62,9 @@ In metro cities like Chennai, **30% of downtown traffic** consists of cars cruis
 ```
 Parkly/
 ├── apps/
-│   ├── mobile/          # 📱 Expo SDK 54 (RN 0.79.1 / React 19.0.0) Driver App (see apps/mobile/README.md)
-│   ├── host-dashboard/  # 🖥️ React + Vite Host Space & Revenue Portal (:3001)
+│   ├── mobile/          # 📱 Expo SDK 54 (RN 0.81.5 / React 19.1.0) Driver-Only App (see apps/mobile/README.md)
+│   ├── host-mobile/     # 🔑 Expo SDK 54 (RN 0.81.5 / React 19.1.0) Dedicated Host Partner App (see apps/host-mobile/README.md)
+│   ├── host-dashboard/  # 🖥️ React + Vite Host Web Portal (:3001)
 │   └── admin-portal/    # 🛡️ React + Vite City Command & Verification Portal (:3002)
 ├── services/            # 11 Domain Microservices (ports 4000–4011)
 │   ├── api-gateway/     (:4000)   ├── auth-service/         (:4001)
@@ -83,7 +84,7 @@ Parkly/
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                        CLIENT SURFACES                      │
-│   📱 Driver App (Expo RN)  🖥️ Host Dashboard  🔧 Admin Portal│
+│  📱 Driver App   🔑 Host Mobile   🖥️ Host Web   🔧 Admin   │
 └──────────────┬──────────────────────────────────────────────┘
                │ HTTPS (TLS 1.3)
 ┌──────────────▼──────────────────────────────────────────────┐
@@ -119,8 +120,11 @@ npm run dev:host-dashboard
 # 3. Launch Admin Portal (http://localhost:3002) — Sign in with 9840000001 (OTP: 482910)
 npm run dev:admin-portal
 
-# 4. Launch Mobile App (Expo Web / Android / iOS)
-cd apps/mobile && npm install && npx expo start --clear
+# 4. Launch Driver Mobile App (Expo Web / Android / iOS)
+npm run dev:mobile
+
+# 5. Launch Dedicated Host Mobile App (Expo Web / Android / iOS)
+npm run dev:host-mobile
 ```
 
 ### Option B — Full Microservice & PostgreSQL Stack

@@ -88,7 +88,7 @@ Property owners (homeowners, commercial complexes, gated societies, malls) can l
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │                              CLIENT APPLICATIONS                             │
-│   📱 Driver Mobile (Expo 54)   🖥️ Host Dashboard (Vite)   🔧 Admin (Vite)    │
+│  📱 Driver Mobile  🔑 Host Mobile  🖥️ Host Dashboard  🔧 Admin Portal        │
 └──────────────────────────────────────┬───────────────────────────────────────┘
                                        │ HTTPS / REST
                   ┌────────────────────▼────────────────────┐
@@ -107,7 +107,8 @@ Property owners (homeowners, commercial complexes, gated societies, malls) can l
                   EventBridge Async Bus ──► 8 Autonomous AI Agents
 ```
 
-* **Mobile App**: React Native `0.79.1`, Expo SDK `54`, React `19.0.0`, Expo Router v6, Zustand, MapLibre / OpenFreeMap fallback.
+* **Driver Mobile App (`apps/mobile`)**: React Native `0.81.5`, Expo SDK `54`, React `19.1.0`, Expo Router v6, Zustand, `@maplibre/maplibre-react-native` / OpenFreeMap (`com.zeustechnologies.parkly`).
+* **Host Mobile App (`apps/host-mobile`)**: React Native `0.81.5`, Expo SDK `54`, React `19.1.0`, Expo Router v6, Zustand (`com.zeustechnologies.parkly.host`) — dedicated partner operations for Gate PIN/QR verification, space onboarding, Host KYC, and payouts.
 * **Web Portals**: React 18 + Vite (`apps/host-dashboard` on `:3001`, `apps/admin-portal` on `:3002`), Recharts, Zustand.
 * **Backend**: 11 Express/TypeScript microservices + shared `@parkly/shared` library + `packages/ai-agents` (`BaseAgent`, Zod schemas, `CircuitBreaker`, `SagaOrchestrator`, `InMemoryEventBus`).
 * **Data & Cloud**: PostgreSQL 16 (`infra/prisma/`), DynamoDB, S3, and AWS CDK (`infra/cdk/`).
@@ -116,7 +117,7 @@ Property owners (homeowners, commercial complexes, gated societies, malls) can l
 
 ## 5. Current Implementation Status
 
-The monorepo is scaffolded and runnable end-to-end across all three client surfaces, 11 microservices, 8 autonomous agents, PostgreSQL migrations (including private spaces, Driver/Host KYC, and gate check-in/overstay columns), Docker Compose local infra, and AWS CDK deployment stacks:
+The monorepo is scaffolded and runnable end-to-end across all four client surfaces (`apps/mobile`, `apps/host-mobile`, `apps/host-dashboard`, `apps/admin-portal`), 11 microservices, 8 autonomous agents, PostgreSQL migrations (including private spaces, Driver/Host KYC, and gate check-in/overstay columns), Docker Compose local infra, and AWS CDK deployment stacks:
 - **`packages/ai-agents`**: **24 test files / 360 tests passing** offline via `npm test -w packages/ai-agents`.
-- **Service & App Jest Suites**: Unit & integration suites across `auth-service`, `booking-service`, `host-service`, `admin-service`, and `apps/mobile` (`9 suites / 33 tests` passing), alongside Vite builds for `host-dashboard` and `admin-portal`.
+- **Service & App Jest Suites**: Unit & integration suites across `auth-service`, `booking-service`, `host-service`, `admin-service`, `apps/mobile` (`8 suites / 32 tests` passing), and `apps/host-mobile` (`6 suites / 14+ tests` passing), alongside Vite builds for `host-dashboard` and `admin-portal`.
 - **Developer Onboarding & Deployment**: See [11. Local Development & Testing](./11_TESTING_AND_LOCAL_DEV.md) and [Production Credentials & Deployment Guide](./PRODUCTION_CREDENTIALS_AND_DEPLOYMENT_GUIDE.md).
