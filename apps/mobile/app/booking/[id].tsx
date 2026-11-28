@@ -23,7 +23,6 @@ import { OfflineBanner } from '../../src/components/OfflineBanner';
 import { QrPassSvg } from '../../src/components/QrPassSvg';
 import { VehicleIllustration } from '../../src/components/VehicleIllustration';
 import { useAuthStore } from '../../src/store/auth.store';
-import { hostSpaceToDemoItem, useHostStore } from '../../src/store/host.store';
 import { createDemoBookings, DEMO_SPACES, getSpaceTypeMeta } from '../../src/data/demoFixtures';
 import { classifyApiError, type ClassifiedApiError } from '../../src/utils/apiErrors';
 import { scheduleBookingReminderNotification } from '../../src/services/notifications';
@@ -229,16 +228,12 @@ export default function BookingDetailScreen() {
 
     if (isDemoMode) {
       try {
-        await useHostStore.getState().loadMySpaces().catch(() => {});
         const cached = (await cacheGet<any[]>(CACHE_KEYS.RECENT_BOOKINGS)) || [];
         const demoPool = cached.length > 0 ? cached : createDemoBookings();
         const found = demoPool.find((b) => b.id === id) || demoPool[0];
         if (found) {
           const formatted = formatBooking(found, id);
-          const matchingSpace = [
-            ...useHostStore.getState().mySpaces.map(hostSpaceToDemoItem),
-            ...DEMO_SPACES,
-          ].find((s) => s.id === formatted.spaceId);
+          const matchingSpace = DEMO_SPACES.find((s) => s.id === formatted.spaceId);
           setBooking({
             ...formatted,
             spaceType: formatted.spaceType || matchingSpace?.spaceType,
@@ -533,11 +528,11 @@ export default function BookingDetailScreen() {
             const formatted = rawUpdated
               ? formatBooking(rawUpdated, booking.id)
               : {
-                  ...booking,
-                  endTime: new Date(
-                    new Date(booking.endTime).getTime() + 3600_000,
-                  ).toISOString(),
-                };
+                ...booking,
+                endTime: new Date(
+                  new Date(booking.endTime).getTime() + 3600_000,
+                ).toISOString(),
+              };
 
             setBooking(formatted);
             const cached = (await cacheGet<any[]>(CACHE_KEYS.RECENT_BOOKINGS)) || [];
@@ -550,7 +545,7 @@ export default function BookingDetailScreen() {
               spaceName: formatted.spaceName,
               endTimeIso: formatted.endTime,
               vehiclePlate: formatted.vehiclePlate,
-            }).catch(() => {});
+            }).catch(() => { });
 
             triggerHaptic('success');
             Alert.alert('Parking Extended', 'Your reservation window has been extended by 1 hour.');
@@ -755,26 +750,26 @@ export default function BookingDetailScreen() {
               session.tone === 'success'
                 ? colors.successLight
                 : session.tone === 'warning'
-                ? colors.warningLight
-                : session.tone === 'danger'
-                ? colors.dangerLight
-                : colors.infoLight;
+                  ? colors.warningLight
+                  : session.tone === 'danger'
+                    ? colors.dangerLight
+                    : colors.infoLight;
             const toneFg =
               session.tone === 'success'
                 ? colors.success
                 : session.tone === 'warning'
-                ? colors.warning
-                : session.tone === 'danger'
-                ? colors.danger
-                : colors.info;
+                  ? colors.warning
+                  : session.tone === 'danger'
+                    ? colors.danger
+                    : colors.info;
             const toneBorder =
               session.tone === 'success'
                 ? colors.successBorder
                 : session.tone === 'warning'
-                ? colors.warningBorder
-                : session.tone === 'danger'
-                ? colors.dangerBorder
-                : colors.infoBorder;
+                  ? colors.warningBorder
+                  : session.tone === 'danger'
+                    ? colors.dangerBorder
+                    : colors.infoBorder;
             return (
               <View style={[styles.liveBanner, { backgroundColor: toneBg, borderColor: toneBorder }]}>
                 <Ionicons name="time" size={18} color={toneFg} />

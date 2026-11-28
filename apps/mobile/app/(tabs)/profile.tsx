@@ -17,7 +17,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../src/store/auth.store';
 import { useDriverStore } from '../../src/store/driver.store';
-import { useHostStore } from '../../src/store/host.store';
 import { useKycStore } from '../../src/store/kyc.store';
 import { bookingApi } from '../../src/api/client';
 import { cacheGet, CACHE_KEYS } from '../../src/utils/cache';
@@ -69,10 +68,7 @@ export default function ProfileScreen() {
     loadUpiMethods,
     loadNotifications,
   } = useDriverStore();
-  const myHostSpaces = useHostStore((s) => s.mySpaces);
-  const loadMySpaces = useHostStore((s) => s.loadMySpaces);
   const driverKyc = useKycStore((s) => s.driverKyc);
-  const hostKyc = useKycStore((s) => s.hostKyc);
   const loadKycs = useKycStore((s) => s.loadKycs);
 
   const [bookingCount, setBookingCount] = useState(0);
@@ -85,12 +81,11 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
 
   const refreshProfileStats = useCallback(async () => {
-    loadVehicles().catch(() => {});
-    loadSavedPlaces().catch(() => {});
-    loadUpiMethods().catch(() => {});
-    loadNotifications().catch(() => {});
-    loadMySpaces().catch(() => {});
-    loadKycs().catch(() => {});
+    loadVehicles().catch(() => { });
+    loadSavedPlaces().catch(() => { });
+    loadUpiMethods().catch(() => { });
+    loadNotifications().catch(() => { });
+    loadKycs().catch(() => { });
 
     const computeFromList = (list: any[]) => {
       setBookingCount(list.length);
@@ -119,7 +114,7 @@ export default function ProfileScreen() {
     } catch {
       // Cached summary retained when offline
     }
-  }, [isDemoMode, loadVehicles, loadSavedPlaces, loadUpiMethods, loadNotifications, loadMySpaces, loadKycs]);
+  }, [isDemoMode, loadVehicles, loadSavedPlaces, loadUpiMethods, loadNotifications, loadKycs]);
 
   useFocusEffect(
     useCallback(() => {
@@ -196,8 +191,20 @@ export default function ProfileScreen() {
     }
   };
 
-  const hostInfoAlert = (feature: string, description: string) => {
-    Alert.alert(feature, `${description}\n\nManage host listings & payouts via the Parkly Host Portal.`);
+  const openHostPartnerApp = async () => {
+    try {
+      const supported = await Linking.canOpenURL('parkly-host://');
+      if (supported) {
+        await Linking.openURL('parkly-host://');
+        return;
+      }
+    } catch {
+      // Fallback to informational prompt when Parkly Host is not installed
+    }
+    Alert.alert(
+      'Parkly Host App',
+      'List driveways, verify Gate PINs, complete Host KYC, and track payouts in the dedicated Parkly Host app.',
+    );
   };
 
   return (
@@ -339,59 +346,14 @@ export default function ProfileScreen() {
           <View style={styles.menuCard}>
             <MenuItem
               icon="home-outline"
-              label="Rent Out Your House / Private Space"
-              subtitle={
-                myHostSpaces.length > 0
-                  ? `${myHostSpaces.length} private space${myHostSpaces.length === 1 ? '' : 's'} submitted · View review status`
-                  : 'List vacant driveways & upload parking plot photos'
-              }
+              label="Open Parkly Host App"
+              subtitle="List driveways, verify Gate PINs, Host KYC & payouts"
               color={colors.success}
               bgTint={colors.successLight}
-              onPress={() => router.push('/host/spaces')}
-            />
-            <MenuItem
-              icon="document-text-outline"
-              label="Host KYC &amp; Property Proof"
-              subtitle={
-                hostKyc
-                  ? `${hostKyc.verificationStatus === 'approved' ? 'Verified' : hostKyc.verificationStatus === 'rejected' ? 'Action needed' : 'Pending Team Review'} · ${hostKyc.plotPhotoUrls.length} plot photo(s)`
-                  : 'Submit Owner ID, ownership proof & plot pictures'
-              }
-              color={colors.navy}
-              bgTint={colors.cardElevated}
-              onPress={() => router.push('/host/kyc')}
+              onPress={openHostPartnerApp}
             />
           </View>
         </View>
-
-        {user?.role === 'host' && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Host</Text>
-            <View style={styles.menuCard}>
-              <MenuItem
-                icon="business-outline"
-                label="My Listings"
-                color={colors.success}
-                bgTint={colors.successLight}
-                onPress={() =>
-                  hostInfoAlert(
-                    'My Listings',
-                    'Create and monitor Chennai bays, dynamic pricing, and gate QR validation.',
-                  )
-                }
-              />
-              <MenuItem
-                icon="cash-outline"
-                label="Earnings"
-                color={colors.success}
-                bgTint={colors.successLight}
-                onPress={() =>
-                  hostInfoAlert('Earnings', 'Track net host revenue and request settled payouts.')
-                }
-              />
-            </View>
-          </View>
-        )}
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Support</Text>

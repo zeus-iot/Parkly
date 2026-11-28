@@ -26,7 +26,7 @@ jest.mock('../services/notifications', () => ({
 import { useAuthStore } from '../store/auth.store';
 import { maskGovIdNumber, useKycStore } from '../store/kyc.store';
 
-describe('useKycStore Driver & Host KYC persistence', () => {
+describe('useKycStore Driver KYC persistence', () => {
   beforeEach(() => {
     mockMemoryMap.clear();
     useAuthStore.setState({
@@ -39,7 +39,7 @@ describe('useKycStore Driver & Host KYC persistence', () => {
         role: 'driver',
       },
     });
-    useKycStore.setState({ driverKyc: null, hostKyc: null, loading: false, saving: false });
+    useKycStore.setState({ driverKyc: null, loading: false, saving: false });
   });
 
   it('masks sensitive government ID numbers while keeping last 4 chars', () => {
@@ -47,7 +47,7 @@ describe('useKycStore Driver & Host KYC persistence', () => {
     expect(maskGovIdNumber('pan', 'abcde1234f')).toBe('XXXXXX234F');
   });
 
-  it('stores Driver KYC (DL, Vehicle Reg, RC Book) & Host KYC (ID, Ownership Proof, Plot Photos)', async () => {
+  it('stores Driver KYC (DL, Vehicle Reg, RC Book) and reloads it from cache', async () => {
     const driverSaved = await useKycStore.getState().submitDriverKyc({
       fullName: 'Arjun Kumar',
       drivingLicenseNumber: 'tn01 20190012345',
@@ -66,22 +66,8 @@ describe('useKycStore Driver & Host KYC persistence', () => {
     expect(driverSaved.govIdNumberMasked).toBe('XXXX-XXXX-9012');
     expect(driverSaved.status).toBe('pending');
 
-    const hostSaved = await useKycStore.getState().submitHostKyc({
-      kycFullName: 'Arjun Kumar',
-      govIdType: 'pan',
-      govIdNumberMasked: 'ABCDE1234F',
-      govIdDocumentUrl: 'sample://parkly-kyc/host-pan.jpg',
-      ownershipProofType: 'property_tax',
-      ownershipDocumentUrl: 'sample://parkly-kyc/tax.jpg',
-      plotPhotoUrls: ['sample://parkly-kyc/plot-1.jpg', 'sample://parkly-kyc/plot-2.jpg'],
-    });
-
-    expect(hostSaved.verificationStatus).toBe('pending');
-    expect(hostSaved.plotPhotoUrls).toHaveLength(2);
-
-    useKycStore.setState({ driverKyc: null, hostKyc: null });
+    useKycStore.setState({ driverKyc: null });
     await useKycStore.getState().loadKycs();
     expect(useKycStore.getState().driverKyc?.rcNumber).toBe('RC-TN01-8841');
-    expect(useKycStore.getState().hostKyc?.plotPhotoUrls).toHaveLength(2);
   });
 });

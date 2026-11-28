@@ -32,13 +32,12 @@ export default function LoginScreen() {
   const handleSendOtp = async () => {
     const cleaned = phone.replace(/\D/g, '');
     if (cleaned.length !== 10) {
-      Alert.alert('Invalid Phone', 'Please enter a valid 10-digit Indian mobile number.');
+      Alert.alert('Invalid Phone', 'Please enter a valid 10-digit phone number.');
       return;
     }
     clearError();
     setLastFailure(null);
     const formattedPhone = `+91${cleaned}`;
-
     try {
       const devOtp = await requestOtp(formattedPhone);
       router.push({
@@ -117,10 +116,7 @@ export default function LoginScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.errorText}>{error}</Text>
                 {lastFailure?.statusRoute && (
-                  <Text
-                    style={styles.statusLink}
-                    onPress={() => router.push(lastFailure.statusRoute!)}
-                  >
+                  <Text style={styles.statusLink} onPress={() => router.push(lastFailure.statusRoute!)}>
                     Open Service Status &amp; Diagnostics →
                   </Text>
                 )}
@@ -158,13 +154,12 @@ export default function LoginScreen() {
           </Text>
         </View>
 
-        {/* Explicit Opt-In Demo Mode Card */}
         <View style={styles.demoCard}>
           <View style={styles.demoHeader}>
             <View style={{ flex: 1 }}>
               <Text style={styles.demoTitle}>Demo Mode (Offline Preview)</Text>
               <Text style={styles.demoSub}>
-                Explore Chennai bays, interactive MapLibre map, UPI checkout, and offline QR passes without a live server.
+                Explore live search, bookings, Gate QR/PIN pass, AI Concierge, and vehicles without a live backend.
               </Text>
             </View>
             <Switch
@@ -172,7 +167,7 @@ export default function LoginScreen() {
               onValueChange={handleToggleDemo}
               trackColor={{ false: colors.borderStrong, true: colors.navy }}
               thumbColor={isDemoMode ? colors.white : colors.surface}
-              accessibilityLabel="Toggle Demo Mode"
+              accessibilityLabel="Toggle Driver Demo Mode"
             />
           </View>
 
@@ -185,7 +180,7 @@ export default function LoginScreen() {
               haptic="medium"
             >
               <Ionicons name="sparkles-outline" size={17} color={colors.white} />
-              <Text style={styles.demoEnterText}>Enter Demo Mode as Arjun</Text>
+              <Text style={styles.demoEnterText}>Enter Driver Demo</Text>
             </PressScale>
           )}
         </View>
@@ -195,17 +190,19 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.background },
+  flex: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
   container: {
     flexGrow: 1,
-    backgroundColor: colors.background,
     justifyContent: 'center',
     paddingHorizontal: 20,
-    gap: 16,
+    gap: 18,
   },
   logoContainer: {
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 28,
   },
   appName: {
     fontSize: 30,
@@ -277,6 +274,25 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderStrong,
   },
+  button: {
+    backgroundColor: colors.primary,
+    borderRadius: 10,
+    overflow: 'hidden',
+    marginBottom: 14,
+  },
+  buttonContent: {
+    minHeight: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  buttonDisabled: {
+    opacity: 0.65,
+  },
+  buttonText: {
+    color: colors.white,
+    fontSize: 16,
+    fontWeight: '800',
+  },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -300,25 +316,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     marginTop: 6,
   },
-  button: {
-    backgroundColor: colors.primary,
-    borderRadius: 10,
-    overflow: 'hidden',
-    marginBottom: 14,
-  },
-  buttonContent: {
-    minHeight: 50,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  buttonDisabled: {
-    opacity: 0.65,
-  },
-  buttonText: {
-    color: colors.white,
-    fontSize: 16,
-    fontWeight: '800',
-  },
   terms: {
     color: colors.textMuted,
     fontSize: 12,
@@ -338,27 +335,10 @@ const styles = StyleSheet.create({
     gap: 12,
     ...theme.elevation.card,
   },
-  demoHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  demoTitle: {
-    color: colors.navy,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  demoSub: {
-    color: colors.textMuted,
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: 2,
-  },
-  demoEnterBtn: {
-    backgroundColor: colors.navy,
-    borderRadius: 10,
-    overflow: 'hidden',
-  },
+  demoHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  demoTitle: { color: colors.navy, fontSize: 14, fontWeight: '800' },
+  demoSub: { color: colors.textMuted, fontSize: 12, lineHeight: 17, marginTop: 2 },
+  demoEnterBtn: { backgroundColor: colors.navy, borderRadius: 10, overflow: 'hidden' },
   demoEnterContent: {
     minHeight: 48,
     flexDirection: 'row',
@@ -366,9 +346,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
-  demoEnterText: {
-    color: colors.white,
-    fontSize: 14.5,
-    fontWeight: '800',
-  },
+  demoEnterText: { color: colors.white, fontSize: 14.5, fontWeight: '800' },
 });

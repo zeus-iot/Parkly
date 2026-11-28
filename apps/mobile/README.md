@@ -1,6 +1,7 @@
 # Parkly Driver Mobile App (`apps/mobile`)
 
 > **Stack**: Expo SDK 54 · React Native `0.81.5` · React `19.1.0` · Expo Router v6 · Zustand · `@maplibre/maplibre-react-native`
+> **Scope**: Driver-Only Mobile App (`com.zeustechnologies.parkly`, scheme `parkly://`). For Host listing management, Gate PIN/QR check-ins, Host KYC, and payouts, see [`apps/host-mobile`](../host-mobile/README.md).
 
 ---
 

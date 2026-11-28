@@ -132,7 +132,7 @@ export default function BookingCreateScreen() {
           setSelectedUpiVpa(def.vpa);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [loadVehicles, loadUpiMethods]);
 
   // Prevent Android hardware Back on success screen from reviving hold timer or stepping back into confirm state
@@ -466,7 +466,7 @@ export default function BookingCreateScreen() {
           spaceName: spaceName || 'Parking Complex',
           endTimeIso: pendingOrder.endTimeIso,
           vehiclePlate: pendingOrder.vehiclePlate,
-        }).catch(() => {});
+        }).catch(() => { });
         return;
       }
 
@@ -514,7 +514,7 @@ export default function BookingCreateScreen() {
       );
       setConfirmedGateCode(
         record.gateCode ||
-          String(1000 + (parseInt(pendingOrder.bookingId.replace(/\D/g, '').slice(-4) || '4821', 10) % 9000)),
+        String(1000 + (parseInt(pendingOrder.bookingId.replace(/\D/g, '').slice(-4) || '4821', 10) % 9000)),
       );
       setConfirmedEndTimeIso(record.endTime || pendingOrder.endTimeIso);
       setConfirmedAmount(Number(record.totalAmount || pendingOrder.amount));
@@ -528,7 +528,7 @@ export default function BookingCreateScreen() {
         spaceName: spaceName || record.spaceName || 'Parking Complex',
         endTimeIso: record.endTime || pendingOrder.endTimeIso,
         vehiclePlate: pendingOrder.vehiclePlate,
-      }).catch(() => {});
+      }).catch(() => { });
     } catch (err: unknown) {
       const classified = classifyApiError(err, 'UPI payment confirmation failed.');
       setUpiSheetOpen(false);

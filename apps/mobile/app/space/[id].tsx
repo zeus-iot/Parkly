@@ -10,7 +10,6 @@ import { colors, theme } from '../../src/constants/theme';
 import { ENTER_FADE_UP, PressScale, SkeletonBlock } from '../../src/components/Motion';
 import { OfflineBanner } from '../../src/components/OfflineBanner';
 import { useAuthStore } from '../../src/store/auth.store';
-import { hostSpaceToDemoItem, useHostStore } from '../../src/store/host.store';
 import { computeArrivalIso, useSearchStore } from '../../src/store/search.store';
 import { DEMO_SPACES, getSpaceTypeMeta } from '../../src/data/demoFixtures';
 import { cacheGet, CACHE_KEYS } from '../../src/utils/cache';
@@ -77,12 +76,7 @@ export default function SpaceDetailScreen() {
     setIsCachedView(false);
 
     if (isDemoMode) {
-      await useHostStore.getState().loadMySpaces().catch(() => {});
-      const demoPool = [
-        ...useHostStore.getState().mySpaces.map(hostSpaceToDemoItem),
-        ...DEMO_SPACES,
-      ];
-      const foundDemo = demoPool.find((s) => s.id === id) || demoPool[0];
+      const foundDemo = DEMO_SPACES.find((s) => s.id === id) || DEMO_SPACES[0];
       setSpace({
         id: foundDemo.id,
         name: foundDemo.name,
