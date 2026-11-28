@@ -182,6 +182,11 @@ export const useDriverStore = create<DriverState>((set, get) => ({
         return list;
       }
 
+      const cached = await cacheGet<DriverVehicle[]>(CACHE_KEYS.VEHICLES);
+      if (cached && cached.length > 0) {
+        set({ vehicles: cached });
+      }
+
       const { data } = await authApi.listVehicles();
       const list = (data?.data?.vehicles || []) as DriverVehicle[];
       await cacheSet(CACHE_KEYS.VEHICLES, list);

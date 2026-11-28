@@ -128,12 +128,6 @@ api.interceptors.response.use(
 export type VehiclePayloadType = 'motorcycle' | 'compact' | 'sedan' | 'suv' | 'van' | 'truck';
 export type SpaceType = 'commercial' | 'private_house' | 'apartment_bay' | 'gated_compound';
 export type GovIdType = 'aadhaar' | 'pan' | 'passport' | 'voter_id';
-export type OwnershipProofType =
-  | 'property_tax'
-  | 'electricity_bill'
-  | 'sale_deed'
-  | 'noc_society'
-  | 'rental_agreement';
 export type KycVerificationStatus = 'pending' | 'approved' | 'rejected';
 
 export interface NotificationPreferencesPayload {
@@ -141,27 +135,6 @@ export interface NotificationPreferencesPayload {
   gateAlerts: boolean;
   paymentReceipts: boolean;
   promoOffers: boolean;
-}
-
-export interface CreateHostSpacePayload {
-  name: string;
-  description?: string;
-  spaceType: SpaceType;
-  entryInstructions?: string;
-  latitude: number;
-  longitude: number;
-  address: string;
-  city: string;
-  state: string;
-  pincode: string;
-  totalCapacity: number;
-  vehicleTypes: VehiclePayloadType[];
-  evCharging: boolean;
-  covered: boolean;
-  securityLevel: 'none' | 'basic' | 'monitored' | 'staffed' | 'gated';
-  hourlyRate: number;
-  photoUrls?: string[];
-  ownershipProofUrl?: string;
 }
 
 export interface DriverKycPayload {
@@ -183,33 +156,15 @@ export interface DriverKycPayload {
   selfieUrl?: string;
 }
 
-export interface HostKycPayload {
-  kycFullName: string;
-  kycPhone?: string;
-  businessName?: string;
-  panNumber?: string;
-  govIdType: GovIdType;
-  govIdNumberMasked: string;
-  govIdDocumentUrl: string;
-  ownershipProofType: OwnershipProofType;
-  ownershipDocumentUrl: string;
-  addressProofUrl?: string;
-  plotPhotoUrls: string[];
-  bankAccountNumber?: string;
-  ifscCode?: string;
-  upiId?: string;
-  kycNotes?: string;
-}
-
 export const authApi = {
   requestOtp: (phone: string) => api.post('/auth/otp/request', { phone }),
   verifyOtp: (phone: string, otp: string, name?: string) =>
     api.post('/auth/otp/verify', { phone, otp, name }),
-  getMe: () => api.get('/auth/me'),
+  getMe: () => api.get('/auth/me', { timeout: 4000 }),
   updateMe: (payload: { name?: string; email?: string | null }) =>
     api.patch('/auth/me', payload),
   refresh: (refreshToken: string) => api.post('/auth/refresh', { refreshToken }),
-  listVehicles: () => api.get('/auth/vehicles'),
+  listVehicles: () => api.get('/auth/vehicles', { timeout: 4500 }),
   createVehicle: (payload: {
     licensePlate: string;
     vehicleType: VehiclePayloadType;
@@ -223,20 +178,8 @@ export const authApi = {
   }) => api.post('/auth/vehicles', payload),
   setDefaultVehicle: (id: string) => api.put(`/auth/vehicles/${id}/default`),
   deleteVehicle: (id: string) => api.delete(`/auth/vehicles/${id}`),
-  becomeHost: (payload?: { businessName?: string; bankAccount?: string; ifscCode?: string }) =>
-    api.post('/auth/become-host', payload || {}),
   getDriverKyc: () => api.get('/auth/driver-kyc'),
   submitDriverKyc: (payload: DriverKycPayload) => api.put('/auth/driver-kyc', payload),
-};
-
-export const hostApi = {
-  listMySpaces: () => api.get('/host/listings'),
-  createSpace: (payload: CreateHostSpacePayload) => api.post('/host/listings', payload),
-  updateSpace: (id: string, payload: Partial<CreateHostSpacePayload> & { status?: 'active' | 'inactive' }) =>
-    api.patch(`/host/listings/${id}`, payload),
-  getRevenue: () => api.get('/host/revenue'),
-  getKyc: () => api.get('/host/kyc'),
-  submitKyc: (payload: HostKycPayload) => api.put('/host/kyc', payload),
 };
 
 export const searchApi = {
@@ -290,7 +233,7 @@ export const conciergeApi = {
 };
 
 export const notificationApi = {
-  list: () => api.get('/notifications'),
+  list: () => api.get('/notifications', { timeout: 4500 }),
   markRead: (id: string) => api.put(`/notifications/${id}/read`),
   registerDevice: (token: string, platform: string = 'expo') =>
     api.post('/notifications/devices', { token, platform }),

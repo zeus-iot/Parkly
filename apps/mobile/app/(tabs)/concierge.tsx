@@ -17,7 +17,6 @@ import { useReducedMotion } from 'react-native-reanimated';
 import { conciergeApi, searchApi } from '../../src/api/client';
 import { cacheGet, cacheSet, CACHE_KEYS } from '../../src/utils/cache';
 import { useAuthStore } from '../../src/store/auth.store';
-import { getActiveHostDemoSpaces, useHostStore } from '../../src/store/host.store';
 import { OfflineBanner } from '../../src/components/OfflineBanner';
 import { colors, theme } from '../../src/constants/theme';
 import { PressScale, triggerHaptic } from '../../src/components/Motion';
@@ -114,9 +113,8 @@ export default function ConciergeScreen() {
     setLoading(true);
 
     if (isDemoMode) {
-      await useHostStore.getState().loadMySpaces().catch(() => {});
       const qLower = textToSend.toLowerCase();
-      const demoPool = [...getActiveHostDemoSpaces(), ...DEMO_SPACES];
+      const demoPool = DEMO_SPACES;
       const wantsPrivate =
         qLower.includes('private') ||
         qLower.includes('home') ||

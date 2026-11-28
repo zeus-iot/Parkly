@@ -140,4 +140,26 @@ describe('useAuthStore — strict real errors & opt-in Demo Mode', () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
     expect(useAuthStore.getState().isHydrated).toBe(true);
   });
+
+  it('hydrates cached user and token immediately without waiting for slow /auth/me', async () => {
+    const cachedUser = {
+      id: 'usr-cached-1',
+      name: 'Arjun Fast',
+      phone: '+919876543210',
+      role: 'driver',
+    };
+    mockSecureMemory.set('access_token', 'cached-jwt');
+    mockMemoryStorage.set(
+      '@parkly/user_profile',
+      JSON.stringify({ timestamp: Date.now(), data: cachedUser }),
+    );
+    (authApi.getMe as jest.Mock).mockReturnValueOnce(new Promise(() => {}));
+
+    await useAuthStore.getState().loadUser();
+
+    const state = useAuthStore.getState();
+    expect(state.isHydrated).toBe(true);
+    expect(state.isAuthenticated).toBe(true);
+    expect(state.user).toEqual(cachedUser);
+  });
 });

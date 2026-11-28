@@ -10,6 +10,8 @@ export default function TabsLayout() {
   return (
     <Tabs
       screenOptions={{
+        lazy: true,
+        freezeOnBlur: true,
         animation: 'none',
         headerStyle: { backgroundColor: colors.navy },
         headerTintColor: colors.white,

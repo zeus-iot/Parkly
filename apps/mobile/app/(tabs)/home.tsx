@@ -6,6 +6,7 @@ import {
   FlatList,
   StyleSheet,
   RefreshControl,
+  InteractionManager,
 } from 'react-native';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,7 +15,6 @@ import { searchApi, type SpaceType } from '../../src/api/client';
 import { cacheGet, cacheSet, CACHE_KEYS } from '../../src/utils/cache';
 import { useAuthStore } from '../../src/store/auth.store';
 import { useDriverStore } from '../../src/store/driver.store';
-import { getActiveHostDemoSpaces, useHostStore } from '../../src/store/host.store';
 import {
   buildServerSearchFilters,
   computeArrivalIso,
@@ -72,14 +72,11 @@ export default function HomeScreen() {
   const loadSavedPlaces = useDriverStore((s) => s.loadSavedPlaces);
   const loadVehicles = useDriverStore((s) => s.loadVehicles);
   const loadNotifications = useDriverStore((s) => s.loadNotifications);
-  const loadMySpaces = useHostStore((s) => s.loadMySpaces);
 
   const defaultVehicle = vehicles.find((v) => v.isDefault) || vehicles[0];
 
   useEffect(() => {
     loadSavedPlaces().catch(() => {});
-    loadVehicles().catch(() => {});
-    loadMySpaces().catch(() => {});
     cacheGet<{ query: string; results: SpaceResult[] }>(CACHE_KEYS.LAST_SEARCH).then((cached) => {
       if (cached && cached.results && cached.results.length > 0 && !area) {
         setQuery(cached.query || '');
@@ -87,13 +84,19 @@ export default function HomeScreen() {
         setSearched(true);
       }
     });
-  }, [loadSavedPlaces, loadVehicles, loadMySpaces, area, setQuery]);
+    const task = InteractionManager.runAfterInteractions(() => {
+      loadVehicles().catch(() => {});
+    });
+    return () => task.cancel();
+  }, [loadSavedPlaces, loadVehicles, area, setQuery]);
 
   useFocusEffect(
     useCallback(() => {
-      loadNotifications().catch(() => {});
-      loadMySpaces().catch(() => {});
-    }, [loadNotifications, loadMySpaces]),
+      const task = InteractionManager.runAfterInteractions(() => {
+        loadNotifications().catch(() => {});
+      });
+      return () => task.cancel();
+    }, [loadNotifications]),
   );
 
   const visibleResults = filterSpaceResults(results, amenities);
@@ -115,9 +118,8 @@ export default function HomeScreen() {
       setSearchError(null);
 
       if (isDemoMode) {
-        await loadMySpaces().catch(() => {});
         const normalized = q.toLowerCase();
-        const demoPool = [...getActiveHostDemoSpaces(), ...DEMO_SPACES];
+        const demoPool = DEMO_SPACES;
         const wantsPrivate =
           normalized.includes('private') ||
           normalized.includes('home') ||

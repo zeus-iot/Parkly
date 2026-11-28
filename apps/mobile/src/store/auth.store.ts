@@ -191,11 +191,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   loadUser: async () => {
-    const savedDemo = await cacheGet<boolean>(CACHE_KEYS.DEMO_MODE);
+    const [savedDemo, token, cachedUser] = await Promise.all([
+      cacheGet<boolean>(CACHE_KEYS.DEMO_MODE).catch(() => null),
+      tokenStorage.get('access_token').catch(() => null),
+      cacheGet<AuthUser>(CACHE_KEYS.USER_PROFILE).catch(() => null),
+    ]);
+
     if (savedDemo === true) {
-      const cachedDemoUser = await cacheGet<AuthUser>(CACHE_KEYS.USER_PROFILE);
       set({
-        user: cachedDemoUser || DEMO_USER,
+        user: cachedUser || DEMO_USER,
         isAuthenticated: true,
         isDemoMode: true,
         isOffline: false,
@@ -204,47 +208,52 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return;
     }
 
-    // Step 1: Immediate hydration from cached real session
-    let cachedUser: AuthUser | null = null;
-    let token: string | null = null;
-    try {
-      token = await tokenStorage.get('access_token');
-      cachedUser = await cacheGet<AuthUser>(CACHE_KEYS.USER_PROFILE);
-      if (cachedUser && token) {
-        set({ user: cachedUser, isAuthenticated: true, isOffline: false, isDemoMode: false });
-      }
-    } catch {
-      // Ignore initial cache read error
-    }
-
     if (!token) {
       set({ user: null, isAuthenticated: false, isHydrated: true, isDemoMode: false });
       return;
     }
 
-    // Step 2: Background revalidation
-    try {
-      const { data } = await authApi.getMe();
-      const freshUser = data?.data?.user;
-      if (freshUser) {
-        await cacheSet(CACHE_KEYS.USER_PROFILE, freshUser);
-        set({ user: freshUser, isAuthenticated: true, isOffline: false, isHydrated: true });
-      } else {
-        set({ isHydrated: true });
+    const revalidate = async () => {
+      try {
+        const { data } = await authApi.getMe();
+        const freshUser = data?.data?.user;
+        if (freshUser) {
+          await cacheSet(CACHE_KEYS.USER_PROFILE, freshUser);
+          set({ user: freshUser, isAuthenticated: true, isOffline: false, isHydrated: true });
+        } else {
+          set({ isHydrated: true });
+        }
+      } catch (err: unknown) {
+        const classified = classifyApiError(err);
+        if (classified.kind === 'session-expired' || classified.kind === 'restricted') {
+          await Promise.all([
+            tokenStorage.remove('access_token'),
+            tokenStorage.remove('refresh_token'),
+          ]);
+          set({ user: null, isAuthenticated: false, isOffline: false, isHydrated: true });
+        } else if (cachedUser) {
+          // Retain cached user profile so offline QR gate passes remain accessible
+          set({ isOffline: true, isHydrated: true });
+        } else {
+          set({ user: null, isAuthenticated: false, isOffline: true, isHydrated: true });
+        }
       }
-    } catch (err: unknown) {
-      const classified = classifyApiError(err);
-      if (classified.kind === 'session-expired' || classified.kind === 'restricted') {
-        await tokenStorage.remove('access_token');
-        await tokenStorage.remove('refresh_token');
-        set({ user: null, isAuthenticated: false, isOffline: false, isHydrated: true });
-      } else if (cachedUser) {
-        // Retain cached user profile so offline QR gate passes remain accessible
-        set({ isOffline: true, isHydrated: true });
-      } else {
-        set({ user: null, isAuthenticated: false, isOffline: true, isHydrated: true });
-      }
+    };
+
+    // Stale-while-revalidate: unblock UI immediately when cached session exists
+    if (cachedUser) {
+      set({
+        user: cachedUser,
+        isAuthenticated: true,
+        isOffline: false,
+        isDemoMode: false,
+        isHydrated: true,
+      });
+      void revalidate();
+      return;
     }
+
+    await revalidate();
   },
 
   setOfflineStatus: (offline: boolean) => set({ isOffline: offline }),

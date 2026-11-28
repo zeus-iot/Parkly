@@ -18,7 +18,6 @@ import { colors, theme } from '../../src/constants/theme';
 import { PressScale, SkeletonBlock, triggerHaptic } from '../../src/components/Motion';
 import { useAuthStore } from '../../src/store/auth.store';
 import { useDriverStore } from '../../src/store/driver.store';
-import { getActiveHostDemoSpaces, useHostStore } from '../../src/store/host.store';
 import {
   buildServerSearchFilters,
   computeArrivalIso,
@@ -113,8 +112,7 @@ export default function MapScreen() {
       } = useSearchStore.getState();
 
       if (isDemoMode) {
-        await useHostStore.getState().loadMySpaces().catch(() => {});
-        const demoPool = [...getActiveHostDemoSpaces(), ...DEMO_SPACES];
+        const demoPool = DEMO_SPACES;
         const filteredDemo = filterSpaceResults(demoPool, activeAmenities);
         const demoMapped: MapSpace[] = filteredDemo.map((s) => ({
           id: s.id,

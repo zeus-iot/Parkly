@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { Stack, router, ErrorBoundaryProps } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -59,13 +59,18 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 }
 
 export default function RootLayout() {
-  const { loadUser } = useAuthStore();
+  const loadUser = useAuthStore((s) => s.loadUser);
+  const isHydrated = useAuthStore((s) => s.isHydrated);
   const reducedMotion = useReducedMotion();
+  const bootStarted = useRef(false);
+
+  if (!bootStarted.current) {
+    bootStarted.current = true;
+    configureNotifications();
+    void loadUser();
+  }
 
   useEffect(() => {
-    configureNotifications();
-    loadUser();
-
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data as
         | { bookingId?: string; route?: string }
@@ -77,15 +82,21 @@ export default function RootLayout() {
       }
     });
 
-    const timer = setTimeout(() => {
+    const fallbackTimer = setTimeout(() => {
       SplashScreen.hideAsync().catch(() => {});
-    }, 250);
+    }, 400);
 
     return () => {
-      clearTimeout(timer);
+      clearTimeout(fallbackTimer);
       sub.remove();
     };
   }, [loadUser]);
+
+  useEffect(() => {
+    if (isHydrated) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [isHydrated]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -111,8 +122,6 @@ export default function RootLayout() {
         <Stack.Screen name="profile/saved-places" options={{ title: 'Saved Places', headerShown: false }} />
         <Stack.Screen name="profile/notifications" options={{ title: 'Notification Preferences', headerShown: false }} />
         <Stack.Screen name="profile/payment-methods" options={{ title: 'UPI & Payment Methods', headerShown: false }} />
-        <Stack.Screen name="host/spaces" options={{ title: 'Rent Out Private Space', headerShown: false }} />
-        <Stack.Screen name="host/kyc" options={{ title: 'Host KYC & Plot Proof', headerShown: false }} />
         <Stack.Screen name="status/[type]" options={{ title: 'Service Notice', headerShown: false }} />
         <Stack.Screen name="legal" options={{ title: 'Terms & DPDPA Privacy', headerShown: false }} />
         <Stack.Screen name="support" options={{ title: 'Chennai Help Center', headerShown: false }} />
