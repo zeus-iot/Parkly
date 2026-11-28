@@ -50,6 +50,10 @@ apps/mobile/.expo/
 apps/mobile/expo-env.d.ts
 apps/mobile/android/
 apps/mobile/ios/
+apps/host-mobile/.expo/
+apps/host-mobile/expo-env.d.ts
+apps/host-mobile/android/
+apps/host-mobile/ios/
 *.apk
 
 # Docker volumes

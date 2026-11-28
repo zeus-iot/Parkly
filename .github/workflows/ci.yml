@@ -62,11 +62,17 @@ jobs:
       - name: Build Admin Portal (React/Vite)
         run: npm run build -w apps/admin-portal
 
-      - name: Typecheck & Test Mobile App (Expo)
+      - name: Typecheck & Test Driver Mobile App (Expo)
         run: |
           npm --prefix apps/mobile ci --no-audit --no-fund
-          npx --prefix apps/mobile tsc --noEmit
+          npm --prefix apps/mobile run typecheck
           npm --prefix apps/mobile test --if-present
+
+      - name: Typecheck & Test Host Mobile App (Expo)
+        run: |
+          npm --prefix apps/host-mobile ci --no-audit --no-fund
+          npm --prefix apps/host-mobile run typecheck
+          npm --prefix apps/host-mobile test --if-present
 
   cdk-synth:
     name: AWS CDK Infrastructure Synthesis
