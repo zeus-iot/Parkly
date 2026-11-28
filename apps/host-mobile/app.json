@@ -1,0 +1,73 @@
+{
+  "expo": {
+    "name": "Parkly Host",
+    "slug": "parkly-host",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F7F6F2"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "updates": {
+      "enabled": false
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.zeustechnologies.parkly.host",
+      "infoPlist": {
+        "CADisableMinimumFrameDurationOnPhone": true,
+        "NSLocationWhenInUseUsageDescription": "Parkly Host needs your location to pin your parking driveway or lot coordinates accurately.",
+        "NSCameraUsageDescription": "Parkly Host uses your camera to capture plot photos, owner ID, and property ownership proof."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0B1628"
+      },
+      "package": "com.zeustechnologies.parkly.host",
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "POST_NOTIFICATIONS",
+        "CAMERA",
+        "READ_MEDIA_IMAGES"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-location",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Parkly Host to attach parking plot photos and property ownership documents.",
+          "cameraPermission": "Allow Parkly Host to capture photos of your parking driveway, gate entrance, and KYC ID."
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "Allow Parkly Host to use Face ID for secure host sign-in."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#D90410",
+          "defaultChannel": "parkly_host_default"
+        }
+      ]
+    ],
+    "scheme": "parkly-host"
+  }
+}

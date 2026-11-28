@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { useAuditLogs } from '../hooks/useAdminData';
 import { useDocumentTitle } from '../utils/useDocumentTitle';
@@ -21,23 +21,28 @@ export default function AuditLogs() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Security &amp; Audit Trail</h1>
-          <p className="page-subtitle">Immutable record of administrative and AI agent operations</p>
+          <p className="page-subtitle">Immutable record of privileged administrative and AI agent operations.</p>
         </div>
         <input
           className="form-input"
-          placeholder="Search logs..."
-          style={{ width: 220 }}
+          placeholder="Search actor, action, target..."
+          aria-label="Search audit logs"
+          style={{ width: 240 }}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
 
-      {error && <div className="alert-error">{error}</div>}
+      {error && (
+        <div className="status-banner status-banner--error" style={{ marginBottom: 16 }}>
+          <span>{error}</span>
+        </div>
+      )}
 
       <div className="card">
         <div className="table-wrap">
           {loading ? (
-            <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 24 }}>Loading audit logs...</div>
+            <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 32 }}>Loading audit logs...</div>
           ) : (
             <table>
               <thead>
@@ -46,23 +51,27 @@ export default function AuditLogs() {
                   <th>Actor</th>
                   <th>Action</th>
                   <th>Target</th>
-                  <th>IP</th>
+                  <th>Source IP</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((l) => (
                   <tr key={l.id}>
-                    <td style={{ fontSize: 12 }}>{new Date(l.createdAt).toLocaleString()}</td>
-                    <td style={{ color: 'var(--text-primary)' }}>{l.actorName}</td>
-                    <td><span className="badge badge-blue">{l.action}</span></td>
-                    <td>{l.target}</td>
-                    <td style={{ color: 'var(--text-muted)' }}>{l.ipAddress || '—'}</td>
+                    <td className="mono-num" style={{ fontSize: 12 }}>
+                      {new Date(l.createdAt).toLocaleString('en-IN')}
+                    </td>
+                    <td style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{l.actorName}</td>
+                    <td>
+                      <span className="badge badge-blue mono-num">{l.action}</span>
+                    </td>
+                    <td className="mono-num">{l.target}</td>
+                    <td className="mono-num" style={{ color: 'var(--text-muted)' }}>{l.ipAddress || '—'}</td>
                   </tr>
                 ))}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 24 }}>
-                      No logs match your search.
+                    <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 28 }}>
+                      No audit entries match your search.
                     </td>
                   </tr>
                 )}

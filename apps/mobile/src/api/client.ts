@@ -1,15 +1,15 @@
 // ============================================================
 // Parkly Mobile — API Client
-// Centralized Axios instance with auth token injection.
+// Centralized Axios instance with auth token injection & refresh.
 // ============================================================
 
 import axios from 'axios';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
-import { mobileMockAdapter } from './mockAdapter';
 
-function resolveBaseUrl(): string {
+export function resolveBaseUrl(): string {
   const configured = process.env['EXPO_PUBLIC_API_URL'];
   if (configured && configured.trim().length > 0) {
     return configured.trim();
@@ -30,25 +30,53 @@ function resolveBaseUrl(): string {
 }
 
 export const BASE_URL = resolveBaseUrl();
-export const USE_MOCK_DATA = process.env['EXPO_PUBLIC_LIVE_API'] !== 'true';
-export const IS_DEMO_MODE = USE_MOCK_DATA;
+
+export const tokenStorage = {
+  async get(key: string): Promise<string | null> {
+    if (Platform.OS === 'web') {
+      return AsyncStorage.getItem(`@parkly_sec/${key}`);
+    }
+    try {
+      return await SecureStore.getItemAsync(key);
+    } catch {
+      return null;
+    }
+  },
+  async set(key: string, value: string): Promise<void> {
+    if (Platform.OS === 'web') {
+      await AsyncStorage.setItem(`@parkly_sec/${key}`, value);
+      return;
+    }
+    try {
+      await SecureStore.setItemAsync(key, value);
+    } catch {
+      // Ignore secure store errors on unsupported runtimes
+    }
+  },
+  async remove(key: string): Promise<void> {
+    if (Platform.OS === 'web') {
+      await AsyncStorage.removeItem(`@parkly_sec/${key}`);
+      return;
+    }
+    try {
+      await SecureStore.deleteItemAsync(key);
+    } catch {
+      // Ignore cleanup errors
+    }
+  },
+};
 
 export const api = axios.create({
   baseURL: BASE_URL,
   timeout: 10000,
   headers: { 'Content-Type': 'application/json' },
-  ...(USE_MOCK_DATA ? { adapter: mobileMockAdapter } : {}),
 });
 
 // Inject JWT on every request
 api.interceptors.request.use(async (config) => {
-  try {
-    const token = await SecureStore.getItemAsync('access_token');
-    if (token) {
-      config.headers['Authorization'] = `Bearer ${token}`;
-    }
-  } catch {
-    // Silently fail if SecureStore is not available
+  const token = await tokenStorage.get('access_token');
+  if (token) {
+    config.headers['Authorization'] = `Bearer ${token}`;
   }
   return config;
 });
@@ -57,23 +85,36 @@ api.interceptors.request.use(async (config) => {
 api.interceptors.response.use(
   (res) => res,
   async (error) => {
-    const original = error.config;
-    if (error.response?.status === 401 && !original._retry) {
+    const original = error.config as
+      | (typeof error.config & { _retry?: boolean; url?: string })
+      | undefined;
+    if (
+      error.response?.status === 401 &&
+      original &&
+      !original._retry &&
+      !original.url?.includes('/auth/refresh')
+    ) {
       original._retry = true;
       try {
-        const refreshToken = await SecureStore.getItemAsync('refresh_token');
+        const refreshToken = await tokenStorage.get('refresh_token');
+        if (!refreshToken) {
+          throw new Error('No refresh token available');
+        }
         const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken });
-        const newToken = data.data.tokens.accessToken;
-        await SecureStore.setItemAsync('access_token', newToken);
-        original.headers['Authorization'] = `Bearer ${newToken}`;
+        const newAccessToken = data?.data?.tokens?.accessToken;
+        const newRefreshToken = data?.data?.tokens?.refreshToken;
+        if (!newAccessToken) {
+          throw new Error('Invalid refresh response');
+        }
+        await tokenStorage.set('access_token', newAccessToken);
+        if (newRefreshToken) {
+          await tokenStorage.set('refresh_token', newRefreshToken);
+        }
+        original.headers['Authorization'] = `Bearer ${newAccessToken}`;
         return api(original);
       } catch {
-        try {
-          await SecureStore.deleteItemAsync('access_token');
-          await SecureStore.deleteItemAsync('refresh_token');
-        } catch {
-          // Silently fail if cleanup fails
-        }
+        await tokenStorage.remove('access_token');
+        await tokenStorage.remove('refresh_token');
       }
     }
     return Promise.reject(error);
@@ -84,18 +125,61 @@ api.interceptors.response.use(
 // API Functions
 // ============================================================
 
+export type VehiclePayloadType = 'motorcycle' | 'compact' | 'sedan' | 'suv' | 'van' | 'truck';
+export type SpaceType = 'commercial' | 'private_house' | 'apartment_bay' | 'gated_compound';
+export type GovIdType = 'aadhaar' | 'pan' | 'passport' | 'voter_id';
+export type KycVerificationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface NotificationPreferencesPayload {
+  bookingReminders: boolean;
+  gateAlerts: boolean;
+  paymentReceipts: boolean;
+  promoOffers: boolean;
+}
+
+export interface DriverKycPayload {
+  fullName: string;
+  dateOfBirth?: string;
+  address?: string;
+  emergencyContact?: string;
+  drivingLicenseNumber: string;
+  drivingLicenseExpiry?: string;
+  drivingLicenseFrontUrl: string;
+  drivingLicenseBackUrl?: string;
+  govIdType: GovIdType;
+  govIdNumberMasked: string;
+  govIdDocumentUrl: string;
+  vehiclePlate: string;
+  rcNumber: string;
+  rcDocumentUrl: string;
+  insuranceDocumentUrl?: string;
+  selfieUrl?: string;
+}
+
 export const authApi = {
   requestOtp: (phone: string) => api.post('/auth/otp/request', { phone }),
   verifyOtp: (phone: string, otp: string, name?: string) =>
     api.post('/auth/otp/verify', { phone, otp, name }),
-  getMe: () => api.get('/auth/me'),
-  getProfile: () => api.get('/auth/profile'),
-  updateProfile: (data: { name?: string; email?: string }) => api.patch('/auth/profile', data),
-  listVehicles: () => api.get('/auth/vehicles'),
-  addVehicle: (data: { licensePlate: string; vehicleType: string; make?: string; model?: string; color?: string; isDefault?: boolean }) =>
-    api.post('/auth/vehicles', data),
-  deleteVehicle: (vehicleId: string) => api.delete(`/auth/vehicles/${vehicleId}`),
+  getMe: () => api.get('/auth/me', { timeout: 4000 }),
+  updateMe: (payload: { name?: string; email?: string | null }) =>
+    api.patch('/auth/me', payload),
   refresh: (refreshToken: string) => api.post('/auth/refresh', { refreshToken }),
+  listVehicles: () => api.get('/auth/vehicles', { timeout: 4500 }),
+  createVehicle: (payload: {
+    licensePlate: string;
+    vehicleType: VehiclePayloadType;
+    make?: string;
+    model?: string;
+    color?: string;
+    rcNumber?: string;
+    rcDocumentUrl?: string;
+    insuranceNumber?: string;
+    isDefault?: boolean;
+  }) => api.post('/auth/vehicles', payload),
+  setDefaultVehicle: (id: string) => api.put(`/auth/vehicles/${id}/default`),
+  deleteVehicle: (id: string) => api.delete(`/auth/vehicles/${id}`),
+  getDriverKyc: () => api.get('/auth/driver-kyc'),
+  submitDriverKyc: (payload: DriverKycPayload) => api.put('/auth/driver-kyc', payload),
 };
 
 export const searchApi = {
@@ -115,23 +199,25 @@ export const bookingApi = {
   create: (data: {
     spaceId: string;
     vehicleId: string;
-    hostId: string;
+    hostId?: string;
     type: string;
     startTime: string;
     endTime: string;
-    totalAmount: number;
+    totalAmount?: number;
   }) => api.post('/bookings', data),
   list: (status?: string) => api.get('/bookings', { params: { status } }),
   get: (id: string) => api.get(`/bookings/${id}`),
-  extend: (id: string, additionalMinutes: number) =>
-    api.put(`/bookings/${id}/extend`, { additionalMinutes }),
-  verifyQr: (qrToken: string) => api.get('/bookings/verify-qr', { params: { qrToken } }),
+  checkIn: (id: string, gateCode?: string) =>
+    api.post(`/bookings/${id}/check-in`, gateCode ? { gateCode } : {}),
+  checkOut: (id: string) => api.post(`/bookings/${id}/check-out`, {}),
+  notifyLeaving: (id: string) => api.post(`/bookings/${id}/leaving-soon`, {}),
+  extend: (id: string, hours = 1) => api.put(`/bookings/${id}/extend`, { hours }),
   cancel: (id: string, reason?: string) => api.put(`/bookings/${id}/cancel`, { reason }),
 };
 
 export const paymentApi = {
-  initiate: (bookingId: string, amount: number) =>
-    api.post('/payments/initiate', { bookingId, amount }),
+  initiate: (bookingId: string, amount?: number) =>
+    api.post('/payments/initiate', { bookingId, ...(amount ? { amount } : {}) }),
   confirm: (paymentId: string, providerPaymentId: string, signature: string) =>
     api.put(`/payments/${paymentId}/confirm`, { providerPaymentId, signature }),
 };
@@ -147,9 +233,13 @@ export const conciergeApi = {
 };
 
 export const notificationApi = {
-  list: () => api.get('/notifications'),
+  list: () => api.get('/notifications', { timeout: 4500 }),
   markRead: (id: string) => api.put(`/notifications/${id}/read`),
   registerDevice: (token: string, platform: string = 'expo') =>
     api.post('/notifications/devices', { token, platform }),
+  getPreferences: () => api.get('/notifications/preferences'),
+  updatePreferences: (prefs: NotificationPreferencesPayload) =>
+    api.put('/notifications/preferences', prefs),
 };
 
+export default api;

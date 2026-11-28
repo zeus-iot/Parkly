@@ -25,10 +25,13 @@
 In metro cities like Chennai, **30% of downtown traffic** consists of cars cruising for parking—wasting **20–35 minutes per trip** per driver while 60%–80% of private residential driveways and commercial office bays sit idle.
 
 **Parkly** ("Airbnb for Parking") turns invisible urban bays into guaranteed, reservable digital inventory:
+- **Private Residential & House Parking (`SpaceType`)**: Homeowners and societies can list vacant house driveways (`private_house`), apartment visitor bays (`apartment_bay`), and gated compounds (`gated_compound`) with custom `entryInstructions`, filtered via the **`Private / Home`** chip in discovery.
+- **Dual KYC & Review Team Verification**: Drivers submit **Driving Licence, Vehicle Reg. No., RC Book, and Govt ID** (`DriverKyc`), while hosts upload **Identity, Property Ownership Proof, and Plot Photos** (`Host KYC`); spaces remain locked in `pending_verification` until approved by the Parkly Review Team in `Admin Portal`.
+- **Host–Driver Gate Handshake & Timing Protocol**: Combines an HMAC-signed **Offline QR Pass** and a backup **4-digit Gate PIN** (`gateCode`) for residential driveways, with **15-minute early check-in**, live session countdowns, **`+1h` capacity-checked extend**, **`Leaving Soon`** host alerts, and automated **10-minute grace / overstay settlement** on check-out.
 - **Predict Open Bays at Your ETA**: Live availability probability scoring (**88% open**, **72% open**) across high-density Chennai corridors (T. Nagar, Anna Nagar, Adyar, Velachery, OMR).
 - **AI Driver Concierge**: Ask naturally (*"Covered spot near Pothys under ₹60/hr"*) and get distance-ranked, rule-verified parking with one-tap **`Instant Reserve`**.
-- **The 3-Tap Rule + Zero Hardware Start**: Select bay → confirm Indian registration (`TN01AB1234`) + UPI (`₹126`) → unlock boom barriers with a digital **Entry Gate QR Pass (`#BK-LIVE-1001`)**.
-- **Atomic Concurrency Guarantee**: PostgreSQL row-level locking prevents double-bookings under concurrent demand spikes.
+- **The 3-Tap Rule + Zero Hardware Start**: Select bay → confirm Indian registration (`TN01AB1234`) + UPI (`₹126`) → check in with a digital **Entry Gate QR Pass** or **4-Digit Gate PIN**.
+- **Atomic Concurrency Guarantee**: PostgreSQL row-level locking (`SELECT ... FOR UPDATE`) prevents double-bookings under concurrent demand spikes.
 - **Full Two-Sided + Municipal Grid**: Automated **80–85% UPI payouts** for property hosts + **8 Autonomous AI Agents** powering KYC onboarding, vision inspection, surge pricing, dispute mediation, and city CO₂ analytics.
 
 ---
@@ -37,7 +40,7 @@ In metro cities like Chennai, **30% of downtown traffic** consists of cars cruis
 
 | Document | Audience / Coverage |
 | :--- | :--- |
-| 📘 [**PARKLY MASTER DOCUMENTATION**](./PARKLY_MASTER_DOCUMENTATION.md) | **Single Source of Truth (SSoT)** integrating vision, USP, system design, stack, and implementation status. |
+| 📘 [**PARKLY MASTER DOCUMENTATION**](./docs/PARKLY_MASTER_DOCUMENTATION.md) | **Single Source of Truth (SSoT)** integrating vision, USP, system design, stack, and implementation status. |
 | 🎯 [**01. Project Purpose & Ideology**](./docs/01_PROJECT_PURPOSE_AND_IDEOLOGY.md) | Urban parking crisis telemetry, the 3-Tap Rule ideology, and 3-horizon municipal growth vision. |
 | 💡 [**02. USP & Startup Validation**](./docs/02_USP_AND_STARTUP_VALIDATION.md) | Competitive moat, TAM/SAM/SOM market sizing, customer personas, and unit economics. |
 | 🏗️ [**03. System Architecture Design**](./docs/03_SYSTEM_ARCHITECTURE.md) | AWS cloud-native topology, microservice boundaries, EventBridge event bus, and dual-DB strategy. |
@@ -49,8 +52,8 @@ In metro cities like Chennai, **30% of downtown traffic** consists of cars cruis
 | 📱 [**09. Mobile App Demo Walkthrough**](./docs/09_MOBILE_APP_DEMO_WALKTHROUGH.md) | Sequential Android 14 Emulator verification gallery covering Login → Entry Gate QR Pass & AI Concierge. |
 | 🎬 [**10. Demo GIF & Launch Showcase**](./docs/10_DEMO_GIF_AND_LAUNCH_SHOWCASE.md) | Scene breakdown, keyframe stills, share copy, and animated media details. |
 | 🧪 [**11. Local Development & Testing Guide**](./docs/11_TESTING_AND_LOCAL_DEV.md) | Step-by-step Docker/Prisma setup, API gateway port map (`4000–4011`), and 360-test AI verification suite. |
-| 🔐 [**Production Credentials & Deployment**](./PRODUCTION_CREDENTIALS_AND_DEPLOYMENT_GUIDE.md) | Complete production environment keys, Razorpay/AWS setup, and deployment playbook. |
-| 🎨 [**Brand & Palette Tokens**](./BRANDING_AND_COLOR_PALETTE.md) | Exact `#0A1425` Navy, `#EF010C` Crimson, `#38BDF8` Cyan tokens & logo deployment. |
+| 🔐 [**Production Credentials & Deployment**](./docs/PRODUCTION_CREDENTIALS_AND_DEPLOYMENT_GUIDE.md) | Complete production environment keys, Razorpay/AWS setup, and deployment playbook. |
+| 🎨 [**Brand & Palette Tokens**](./docs/BRANDING_AND_COLOR_PALETTE.md) | Exact `#0A1425` Navy, `#EF010C` Crimson, `#38BDF8` Cyan tokens & logo deployment. |
 
 ---
 
@@ -59,8 +62,9 @@ In metro cities like Chennai, **30% of downtown traffic** consists of cars cruis
 ```
 Parkly/
 ├── apps/
-│   ├── mobile/          # 📱 Expo SDK 54 (RN 0.79.1 / React 19.0.0) Driver App (see apps/mobile/README.md)
-│   ├── host-dashboard/  # 🖥️ React + Vite Host Space & Revenue Portal (:3001)
+│   ├── mobile/          # 📱 Expo SDK 54 (RN 0.81.5 / React 19.1.0) Driver-Only App (see apps/mobile/README.md)
+│   ├── host-mobile/     # 🔑 Expo SDK 54 (RN 0.81.5 / React 19.1.0) Dedicated Host Partner App (see apps/host-mobile/README.md)
+│   ├── host-dashboard/  # 🖥️ React + Vite Host Web Portal (:3001)
 │   └── admin-portal/    # 🛡️ React + Vite City Command & Verification Portal (:3002)
 ├── services/            # 11 Domain Microservices (ports 4000–4011)
 │   ├── api-gateway/     (:4000)   ├── auth-service/         (:4001)
@@ -80,7 +84,7 @@ Parkly/
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                        CLIENT SURFACES                      │
-│   📱 Driver App (Expo RN)  🖥️ Host Dashboard  🔧 Admin Portal│
+│  📱 Driver App   🔑 Host Mobile   🖥️ Host Web   🔧 Admin   │
 └──────────────┬──────────────────────────────────────────────┘
                │ HTTPS (TLS 1.3)
 ┌──────────────▼──────────────────────────────────────────────┐
@@ -116,8 +120,11 @@ npm run dev:host-dashboard
 # 3. Launch Admin Portal (http://localhost:3002) — Sign in with 9840000001 (OTP: 482910)
 npm run dev:admin-portal
 
-# 4. Launch Mobile App (Expo Web / Android / iOS)
-cd apps/mobile && npm install && npx expo start --clear
+# 4. Launch Driver Mobile App (Expo Web / Android / iOS)
+npm run dev:mobile
+
+# 5. Launch Dedicated Host Mobile App (Expo Web / Android / iOS)
+npm run dev:host-mobile
 ```
 
 ### Option B — Full Microservice & PostgreSQL Stack

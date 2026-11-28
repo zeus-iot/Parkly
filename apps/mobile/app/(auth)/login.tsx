@@ -3,159 +3,236 @@ import {
   View,
   Text,
   TextInput,
-  TouchableOpacity,
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
   Alert,
-  Image,
+  Switch,
+  ScrollView,
 } from 'react-native';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
+import Animated from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../src/store/auth.store';
-import { IS_DEMO_MODE } from '../../src/api/client';
+import { colors, theme } from '../../src/constants/theme';
+import { ENTER_FADE_UP, PressScale, triggerHaptic } from '../../src/components/Motion';
+import { ParklyBrandBadge } from '../../src/components/ParklyBrandBadge';
+import { classifyApiError, type ClassifiedApiError } from '../../src/utils/apiErrors';
 
 export default function LoginScreen() {
-  const [phone, setPhone] = useState('9840012345');
-  const { requestOtp, isLoading, error, clearError } = useAuthStore();
+  const [phone, setPhone] = useState('');
+  const [lastFailure, setLastFailure] = useState<ClassifiedApiError | null>(null);
+  const { requestOtp, isLoading, error, clearError, isDemoMode, setDemoMode, enterDemoMode } =
+    useAuthStore();
+  const insets = useSafeAreaInsets();
 
   const handleSendOtp = async () => {
-    const normalizedDigits = phone.replace(/\D/g, '').slice(-10);
-    if (!normalizedDigits || normalizedDigits.length < 10) {
+    const cleaned = phone.replace(/\D/g, '');
+    if (cleaned.length !== 10) {
       Alert.alert('Invalid Phone', 'Please enter a valid 10-digit phone number.');
       return;
     }
     clearError();
-    const formattedPhone = `+91${normalizedDigits}`;
+    setLastFailure(null);
+    const formattedPhone = `+91${cleaned}`;
     try {
       const devOtp = await requestOtp(formattedPhone);
-      router.push({ pathname: '/(auth)/otp', params: { phone: formattedPhone, ...(devOtp ? { devOtp } : {}) } });
-    } catch (err: unknown) {
-      if (IS_DEMO_MODE) {
-        router.push({ pathname: '/(auth)/otp', params: { phone: formattedPhone, devOtp: '123456' } });
-        return;
-      }
-      const message = (err as { response?: { data?: { error?: { message?: string } } } })
-        ?.response?.data?.error?.message || 'Unable to reach Parkly Auth service. Please check your connection.';
-      Alert.alert('OTP Request Failed', message);
+      router.push({
+        pathname: '/(auth)/otp',
+        params: { phone: formattedPhone, ...(devOtp ? { devOtp } : {}) },
+      });
+    } catch (err) {
+      const classified = classifyApiError(err, 'Unable to send OTP right now.');
+      setLastFailure(classified);
     }
+  };
+
+  const handleToggleDemo = async (next: boolean) => {
+    triggerHaptic('selection');
+    setLastFailure(null);
+    clearError();
+    await setDemoMode(next);
+  };
+
+  const handleEnterDemoDirectly = async () => {
+    triggerHaptic('medium');
+    const cleaned = phone.replace(/\D/g, '');
+    const formatted = cleaned.length === 10 ? `+91${cleaned}` : undefined;
+    await enterDemoMode(formatted);
+    router.replace('/(tabs)/home');
   };
 
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      style={styles.container}
+      style={styles.flex}
     >
-      <StatusBar style="light" />
+      <StatusBar style="dark" backgroundColor={colors.background} />
+      <ScrollView
+        contentContainerStyle={[
+          styles.container,
+          {
+            paddingTop: Math.max(insets.top + 16, 28),
+            paddingBottom: Math.max(insets.bottom + 20, 28),
+          },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <Animated.View entering={ENTER_FADE_UP} style={styles.logoContainer}>
+          <ParklyBrandBadge size="lg" />
+          <Text style={styles.appName}>Parkly</Text>
+          <Text style={styles.tagline}>Chennai Smart Parking Network</Text>
+        </Animated.View>
 
-      {/* Logo */}
-      <View style={styles.logoContainer}>
-        <View style={styles.logoCard}>
-          <Image
-            source={require('../../assets/logo.png')}
-            style={styles.logoImage}
-            resizeMode="contain"
-          />
-        </View>
-        <Text style={styles.appName}>Parkly</Text>
-        <Text style={styles.tagline}>Smart Parking, Simplified</Text>
-      </View>
-
-      {/* Form */}
-      <View style={styles.form}>
-        <Text style={styles.label}>Phone Number</Text>
-        <View style={styles.phoneRow}>
-          <View style={styles.countryCode}>
-            <Text style={styles.countryCodeText}>🇮🇳 +91</Text>
+        <View style={styles.card}>
+          <Text style={styles.label}>Mobile Number</Text>
+          <View style={styles.phoneRow}>
+            <View style={styles.countryCode}>
+              <Text style={styles.countryCodeCode}>IN</Text>
+              <Text style={styles.countryCodeText}>+91</Text>
+            </View>
+            <TextInput
+              style={styles.input}
+              placeholder="Enter 10-digit mobile number"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="phone-pad"
+              maxLength={10}
+              value={phone}
+              onChangeText={(v) => {
+                setPhone(v.replace(/\D/g, ''));
+                if (error) clearError();
+                if (lastFailure) setLastFailure(null);
+              }}
+            />
           </View>
-          <TextInput
-            style={styles.input}
-            placeholder="Enter mobile number"
-            placeholderTextColor="#64748B"
-            keyboardType="phone-pad"
-            maxLength={10}
-            value={phone}
-            onChangeText={setPhone}
-            autoFocus
-          />
+
+          {error && (
+            <View style={styles.errorBanner}>
+              <Ionicons name="alert-circle-outline" size={18} color={colors.danger} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.errorText}>{error}</Text>
+                {lastFailure?.statusRoute && (
+                  <Text style={styles.statusLink} onPress={() => router.push(lastFailure.statusRoute!)}>
+                    Open Service Status &amp; Diagnostics →
+                  </Text>
+                )}
+              </View>
+            </View>
+          )}
+
+          <PressScale
+            onPress={handleSendOtp}
+            disabled={isLoading}
+            rippleColor={colors.rippleLight}
+            haptic="medium"
+            style={[styles.button, isLoading && styles.buttonDisabled]}
+            contentStyle={styles.buttonContent}
+          >
+            {isLoading ? (
+              <ActivityIndicator color={colors.white} />
+            ) : (
+              <Text style={styles.buttonText}>
+                {isDemoMode ? 'Send Demo OTP (123456)' : 'Get OTP'}
+              </Text>
+            )}
+          </PressScale>
+
+          <Text style={styles.terms}>
+            By continuing, you agree to Parkly&apos;s{' '}
+            <Text style={styles.link} accessibilityRole="link" onPress={() => router.push('/legal')}>
+              Terms of Service
+            </Text>{' '}
+            and{' '}
+            <Text style={styles.link} accessibilityRole="link" onPress={() => router.push('/legal')}>
+              Privacy Policy
+            </Text>
+            .
+          </Text>
         </View>
 
-        {error && (
-          <Text style={styles.errorText}>{error}</Text>
-        )}
+        <View style={styles.demoCard}>
+          <View style={styles.demoHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.demoTitle}>Demo Mode (Offline Preview)</Text>
+              <Text style={styles.demoSub}>
+                Explore live search, bookings, Gate QR/PIN pass, AI Concierge, and vehicles without a live backend.
+              </Text>
+            </View>
+            <Switch
+              value={isDemoMode}
+              onValueChange={handleToggleDemo}
+              trackColor={{ false: colors.borderStrong, true: colors.navy }}
+              thumbColor={isDemoMode ? colors.white : colors.surface}
+              accessibilityLabel="Toggle Driver Demo Mode"
+            />
+          </View>
 
-        <TouchableOpacity
-          style={[styles.button, isLoading && styles.buttonDisabled]}
-          onPress={handleSendOtp}
-          disabled={isLoading}
-        >
-          {isLoading ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={styles.buttonText}>Get OTP</Text>
+          {isDemoMode && (
+            <PressScale
+              onPress={handleEnterDemoDirectly}
+              style={styles.demoEnterBtn}
+              contentStyle={styles.demoEnterContent}
+              rippleColor={colors.rippleLight}
+              haptic="medium"
+            >
+              <Ionicons name="sparkles-outline" size={17} color={colors.white} />
+              <Text style={styles.demoEnterText}>Enter Driver Demo</Text>
+            </PressScale>
           )}
-        </TouchableOpacity>
-
-        <Text style={styles.terms}>
-          By continuing, you agree to Parkly's{' '}
-          <Text style={styles.link}>Terms of Service</Text> and{' '}
-          <Text style={styles.link}>Privacy Policy</Text>.
-        </Text>
-      </View>
+        </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  flex: {
     flex: 1,
-    backgroundColor: '#0A1425',
+    backgroundColor: colors.background,
+  },
+  container: {
+    flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
+    gap: 18,
   },
   logoContainer: {
     alignItems: 'center',
-    marginBottom: 40,
-  },
-  logoCard: {
-    width: 88,
-    height: 88,
-    borderRadius: 22,
-    backgroundColor: '#FFFFFF',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 14,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 8,
-    padding: 6,
-  },
-  logoImage: {
-    width: 74,
-    height: 74,
+    marginBottom: 28,
   },
   appName: {
-    fontSize: 32,
+    fontSize: 30,
     fontWeight: '800',
-    color: '#F8FAFC',
-    letterSpacing: 0.5,
+    color: colors.navy,
+    letterSpacing: -0.6,
+    marginTop: 14,
   },
   tagline: {
-    fontSize: 14,
-    color: '#94A3B8',
+    fontSize: 13.5,
+    color: colors.textMuted,
+    fontWeight: '600',
     marginTop: 4,
   },
-  form: {
+  card: {
     width: '100%',
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 20,
+    ...theme.elevation.card,
   },
   label: {
-    color: '#CBD5E1',
-    fontSize: 14,
-    fontWeight: '600',
+    color: colors.textSecondary,
+    fontSize: 13,
+    fontWeight: '700',
     marginBottom: 8,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
   },
   phoneRow: {
     flexDirection: 'row',
@@ -163,56 +240,111 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   countryCode: {
-    backgroundColor: '#111D33',
-    borderRadius: 12,
+    backgroundColor: colors.cardElevated,
+    borderRadius: 10,
     paddingHorizontal: 14,
-    justifyContent: 'center',
+    minHeight: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     borderWidth: 1,
-    borderColor: '#263957',
+    borderColor: colors.borderStrong,
+  },
+  countryCodeCode: {
+    color: colors.primary,
+    fontSize: 11,
+    fontWeight: '800',
   },
   countryCodeText: {
-    color: '#F8FAFC',
+    color: colors.navy,
     fontSize: 15,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   input: {
     flex: 1,
-    backgroundColor: '#111D33',
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    color: '#F8FAFC',
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    minHeight: 50,
+    color: colors.navy,
     fontSize: 16,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
     borderWidth: 1,
-    borderColor: '#263957',
+    borderColor: colors.borderStrong,
   },
   button: {
-    backgroundColor: '#EF010C',
-    borderRadius: 12,
-    paddingVertical: 16,
+    backgroundColor: colors.primary,
+    borderRadius: 10,
+    overflow: 'hidden',
+    marginBottom: 14,
+  },
+  buttonContent: {
+    minHeight: 50,
     alignItems: 'center',
-    marginBottom: 16,
+    justifyContent: 'center',
   },
   buttonDisabled: {
-    opacity: 0.7,
+    opacity: 0.65,
   },
   buttonText: {
-    color: '#FFFFFF',
+    color: colors.white,
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '800',
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: colors.dangerLight,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
   },
   errorText: {
-    color: '#F87171',
+    color: colors.danger,
     fontSize: 13,
-    marginBottom: 12,
-  },
-  terms: {
-    color: '#64748B',
-    fontSize: 12,
-    textAlign: 'center',
+    fontWeight: '700',
     lineHeight: 18,
   },
-  link: {
-    color: '#EF010C',
-    textDecorationLine: 'underline',
+  statusLink: {
+    color: colors.navy,
+    fontSize: 12.5,
+    fontWeight: '800',
+    marginTop: 6,
   },
+  terms: {
+    color: colors.textMuted,
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: 'center',
+  },
+  link: {
+    color: colors.navy,
+    fontWeight: '700',
+  },
+  demoCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 16,
+    gap: 12,
+    ...theme.elevation.card,
+  },
+  demoHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  demoTitle: { color: colors.navy, fontSize: 14, fontWeight: '800' },
+  demoSub: { color: colors.textMuted, fontSize: 12, lineHeight: 17, marginTop: 2 },
+  demoEnterBtn: { backgroundColor: colors.navy, borderRadius: 10, overflow: 'hidden' },
+  demoEnterContent: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  demoEnterText: { color: colors.white, fontSize: 14.5, fontWeight: '800' },
 });

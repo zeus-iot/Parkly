@@ -3,6 +3,7 @@
 // ============================================================
 
 import { Request, Response, NextFunction } from 'express';
+import * as crypto from 'crypto';
 import * as jwt from 'jsonwebtoken';
 
 import { getConfig } from '../config';
@@ -86,14 +87,13 @@ export function requireInternalOrRole(...roles: UserRole[]) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const internalKey = getConfig().internalServiceKey;
     const providedKey = req.headers['x-internal-service-key'];
-    if (
-      internalKey &&
-      typeof providedKey === 'string' &&
-      providedKey.length > 0 &&
-      providedKey === internalKey
-    ) {
-      next();
-      return;
+    if (internalKey && typeof providedKey === 'string' && providedKey.length > 0) {
+      const a = Buffer.from(providedKey, 'utf8');
+      const b = Buffer.from(internalKey, 'utf8');
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        next();
+        return;
+      }
     }
 
     authenticate(req, res, (authErr?: unknown) => {
@@ -117,7 +117,7 @@ export function requireOwnership(getOwnerId: (req: Request) => string | undefine
     }
     const ownerId = getOwnerId(req);
     if (!ownerId) {
-      next(); // ownership couldn't be determined, skip check
+      next(new AuthorizationError('Access denied: ownership could not be verified'));
       return;
     }
     if (req.user.sub !== ownerId && req.user.role !== 'admin') {

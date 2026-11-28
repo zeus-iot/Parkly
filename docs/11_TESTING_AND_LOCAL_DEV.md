@@ -51,8 +51,10 @@ All API traffic flows through the **API Gateway** ([`services/api-gateway/src/in
 | **`notification-service`** | `4009` | `/api/v1/notifications` | Protected |
 | **`host-service`** | `4010` | `/api/v1/host` | Protected (`host` / `admin`) |
 | **`admin-service`** | `4011` | `/api/v1/admin` | Protected (`admin`) |
-| **`host-dashboard`** | `3001` | — | React 18 + Vite Web App |
-| **`admin-portal`** | `3002` | — | React 18 + Vite Web App |
+| **`host-dashboard`** | `3001` | — | React 18 + Vite Host Web App |
+| **`admin-portal`** | `3002` | — | React 18 + Vite Admin Web App |
+| **`apps/mobile`** | Metro | — | Driver-Only Expo RN App (`com.zeustechnologies.parkly`) |
+| **`apps/host-mobile`** | Metro | — | Dedicated Host Expo RN App (`com.zeustechnologies.parkly.host`) |
 
 ### Running Workspaces
 
@@ -63,9 +65,11 @@ npm run dev
 # Or run only core services (Gateway, Auth, Booking, Search)
 npm run dev:core
 
-# Web portals (separate terminals)
+# Web portals & mobile apps (separate terminals)
 npm run dev:host-dashboard    # http://localhost:3001
 npm run dev:admin-portal      # http://localhost:3002
+npm run dev:mobile            # Driver Mobile App (Expo)
+npm run dev:host-mobile       # Host Mobile App (Expo)
 ```
 
 ---
@@ -114,8 +118,20 @@ npm run test:ai
 # Typecheck all workspaces
 npm run typecheck
 
-# Compile all workspaces cleanly
+# Compile all workspaces & run service/app tests
 npm run build
+npm test -w services/auth-service
+npm test -w services/booking-service
+npm test -w services/host-service
+npm test -w services/admin-service
+
+# Driver Mobile TypeScript & Jest verification (apps/mobile)
+npm run typecheck:mobile
+npm run test:mobile
+
+# Host Mobile TypeScript & Jest verification (apps/host-mobile)
+npm run typecheck:host-mobile
+npm run test:host-mobile
 
 # Build web portals
 npm run build -w apps/host-dashboard

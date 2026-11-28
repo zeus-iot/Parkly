@@ -3,11 +3,15 @@
 // ============================================================
 
 import { useState, useEffect, useCallback } from 'react';
-import { IS_DEMO_MODE, hostApi } from '../utils/apiClient';
+import { isDemoModeEnabled, hostApi } from '../utils/apiClient';
+
+export type HostSpaceType = 'commercial' | 'private_house' | 'apartment_bay' | 'gated_compound';
 
 export interface HostListing {
   id: string;
   name: string;
+  spaceType?: HostSpaceType;
+  entryInstructions?: string;
   address: string;
   city: string;
   state: string;
@@ -30,10 +34,17 @@ export interface HostBooking {
   id: string;
   spaceId: string;
   spaceName?: string;
+  spaceType?: string;
   driverName?: string;
   driverPhone?: string;
   startTime: string;
   endTime: string;
+  checkedInAt?: string | null;
+  checkedOutAt?: string | null;
+  leavingNotifiedAt?: string | null;
+  gateCode?: string;
+  overstayMinutes?: number;
+  overstayAmount?: number;
   totalAmount: number;
   status: string;
   vehiclePlate?: string;
@@ -76,13 +87,17 @@ export function useListings() {
             try {
               const occ = await hostApi.getOccupancy(s.id);
               const occPct = occ.data?.data?.occupancyPercentage ?? occ.data?.data?.occupancyRate;
-              if (typeof occPct === 'number') occupancyPercent = Math.round(occPct);
+              if (typeof occPct === 'number') {
+                occupancyPercent = occPct <= 1 ? Math.round(occPct * 100) : Math.round(occPct);
+              }
             } catch {
               occupancyPercent = 0;
             }
             return {
               id: s.id,
               name: s.name,
+              spaceType: s.spaceType || 'commercial',
+              entryInstructions: s.entryInstructions,
               address: s.address,
               city: s.city,
               state: s.state,
@@ -103,10 +118,10 @@ export function useListings() {
         setListings([]);
       }
     } catch (err: any) {
-      if (IS_DEMO_MODE) {
+      if (isDemoModeEnabled()) {
         setListings([
           {
-            id: 'sp-tng-001',
+            id: '00000000-0000-4000-8000-000000001001',
             name: 'T Nagar Parking Complex - Spot A',
             address: '23, Panagal Park Road, T Nagar, Chennai 600017',
             city: 'Chennai',
@@ -151,10 +166,17 @@ export function useBookings(status?: string) {
             id: b.id,
             spaceId: b.spaceId,
             spaceName: b.space?.name || b.spaceName || b.spaceId,
+            spaceType: b.space?.spaceType || b.spaceType,
             driverName: b.user?.name || b.driverName || 'Driver',
             driverPhone: b.user?.phone,
             startTime: b.startTime,
             endTime: b.endTime,
+            checkedInAt: b.checkedInAt || null,
+            checkedOutAt: b.checkedOutAt || null,
+            leavingNotifiedAt: b.leavingNotifiedAt || null,
+            gateCode: b.gateCode,
+            overstayMinutes: Number(b.overstayMinutes || 0),
+            overstayAmount: Number(b.overstayAmount || 0),
             totalAmount: Number(b.totalAmount || 0),
             status: b.status,
             vehiclePlate: b.vehicle?.licensePlate || b.vehiclePlate || '—',

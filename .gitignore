@@ -39,7 +39,8 @@ logs/
 coverage/
 
 # Prisma
-prisma/migrations/  
+# Note: Migrations under infra/prisma/migrations/ MUST remain tracked in Git.
+/prisma/migrations/
 
 # CDK
 infra/cdk/cdk.out/
@@ -49,6 +50,10 @@ apps/mobile/.expo/
 apps/mobile/expo-env.d.ts
 apps/mobile/android/
 apps/mobile/ios/
+apps/host-mobile/.expo/
+apps/host-mobile/expo-env.d.ts
+apps/host-mobile/android/
+apps/host-mobile/ios/
 *.apk
 
 # Docker volumes

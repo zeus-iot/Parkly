@@ -8,7 +8,7 @@ on:
 
 jobs:
   test:
-    name: Multi-Agent & Microservice Verification
+    name: Multi-Agent & Backend Verification
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -32,10 +32,13 @@ jobs:
           npm run build -w @parkly/ai-agents
 
       - name: Run All Workspace Test Suites (Jest & Vitest)
-        run: npm test --workspaces --if-present
+        run: npm test
+
+      - name: Typecheck AI Agents Tests
+        run: npm run typecheck
 
       - name: Typecheck & Build All Workspaces
-        run: npm run build --workspaces --if-present
+        run: npm run build
 
   web-and-mobile:
     name: Verify Web Dashboards & Mobile Typecheck
@@ -59,10 +62,17 @@ jobs:
       - name: Build Admin Portal (React/Vite)
         run: npm run build -w apps/admin-portal
 
-      - name: Typecheck Mobile App (Expo)
+      - name: Typecheck & Test Driver Mobile App (Expo)
         run: |
-          npm --prefix apps/mobile install --no-audit --no-fund
-          npx --prefix apps/mobile tsc --noEmit
+          npm --prefix apps/mobile ci --no-audit --no-fund
+          npm --prefix apps/mobile run typecheck
+          npm --prefix apps/mobile test --if-present
+
+      - name: Typecheck & Test Host Mobile App (Expo)
+        run: |
+          npm --prefix apps/host-mobile ci --no-audit --no-fund
+          npm --prefix apps/host-mobile run typecheck
+          npm --prefix apps/host-mobile test --if-present
 
   cdk-synth:
     name: AWS CDK Infrastructure Synthesis
@@ -114,7 +124,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U parkly -d parkly_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
@@ -136,12 +146,25 @@ jobs:
           DATABASE_URL: postgresql://parkly:password@localhost:5432/parkly_test?schema=public
         run: npx prisma validate --schema=infra/prisma/schema.prisma
 
+      - name: Verify No Migration Drift (Schema vs Migrations Directory)
+        env:
+          DATABASE_URL: postgresql://parkly:password@localhost:5432/parkly_test?schema=public
+          SHADOW_DATABASE_URL: postgresql://parkly:password@localhost:5432/parkly_shadow?schema=public
+        run: |
+          echo "CREATE DATABASE parkly_shadow;" | npx prisma db execute --stdin --url "$DATABASE_URL"
+          npx prisma migrate diff --from-migrations infra/prisma/migrations --to-schema-datamodel infra/prisma/schema.prisma --shadow-database-url "$SHADOW_DATABASE_URL" --exit-code
+
       - name: Apply Migrations Cleanly to Test Database
         env:
           DATABASE_URL: postgresql://parkly:password@localhost:5432/parkly_test?schema=public
+          NODE_ENV: test
         run: |
+          npm run build -w shared
           npx prisma migrate deploy --schema=infra/prisma/schema.prisma
           npx prisma migrate status --schema=infra/prisma/schema.prisma
+          npx ts-node infra/prisma/seed-regions.ts
+          npx ts-node infra/prisma/seed.ts
+          npx ts-node infra/prisma/seed.ts
 
       - name: Verify No Migration Drift (Migrated DB vs Schema)
         env:

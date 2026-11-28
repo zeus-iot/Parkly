@@ -89,6 +89,15 @@ function requireEnv(key: string): string {
   return val;
 }
 
+function requireJwtSecret(key: string): string {
+  const secret = requireEnv(key);
+  const nodeEnv = process.env['NODE_ENV'] || 'development';
+  if (nodeEnv === 'production' && (secret.length < 32 || secret.includes('change-me'))) {
+    throw new Error('Production JWT secrets must be at least 32 characters and rotated from defaults');
+  }
+  return secret;
+}
+
 function optionalEnv(key: string): string | undefined {
   return process.env[key] || undefined;
 }
@@ -103,6 +112,21 @@ function intEnv(key: string, defaultVal: number): number {
 
 let _config: AppConfig | null = null;
 
+export function getJwtConfig(): {
+  jwtAccessSecret: string;
+  jwtRefreshSecret: string;
+  jwtAccessTtl: number;
+  jwtRefreshTtl: number;
+} {
+  const config = getConfig();
+  return {
+    jwtAccessSecret: config.jwtAccessSecret,
+    jwtRefreshSecret: config.jwtRefreshSecret,
+    jwtAccessTtl: config.jwtAccessTtl,
+    jwtRefreshTtl: config.jwtRefreshTtl,
+  };
+}
+
 export function getConfig(): AppConfig {
   if (_config) return _config;
 
@@ -112,9 +136,13 @@ export function getConfig(): AppConfig {
     logLevel: process.env['LOG_LEVEL'] || 'info',
     cityDefault: process.env['CITY_DEFAULT'] || 'chennai',
 
-    // JWT
-    jwtAccessSecret: requireEnv('JWT_ACCESS_SECRET'),
-    jwtRefreshSecret: requireEnv('JWT_REFRESH_SECRET'),
+    // JWT (evaluated lazily on property read so non-JWT callers do not crash when omitted)
+    get jwtAccessSecret(): string {
+      return requireJwtSecret('JWT_ACCESS_SECRET');
+    },
+    get jwtRefreshSecret(): string {
+      return requireJwtSecret('JWT_REFRESH_SECRET');
+    },
     jwtAccessTtl: intEnv('JWT_ACCESS_TTL', 900),
     jwtRefreshTtl: intEnv('JWT_REFRESH_TTL', 2592000),
 
@@ -179,16 +207,6 @@ export function getConfig(): AppConfig {
     bedrockModelId:
       process.env['BEDROCK_MODEL_ID'] || 'anthropic.claude-3-sonnet-20240229-v1:0',
   };
-
-  if (
-    _config.nodeEnv === 'production' &&
-    (_config.jwtAccessSecret.length < 32 ||
-      _config.jwtAccessSecret.includes('change-me') ||
-      _config.jwtRefreshSecret.length < 32 ||
-      _config.jwtRefreshSecret.includes('change-me'))
-  ) {
-    throw new Error('Production JWT secrets must be at least 32 characters and rotated from defaults');
-  }
 
   return _config;
 }

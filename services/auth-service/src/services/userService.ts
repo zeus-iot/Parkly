@@ -2,42 +2,64 @@
 // Auth Service — User Service (Prisma/PostgreSQL)
 // ============================================================
 
-import { PrismaClient } from '@prisma/client';
-import { User, UserRole, Vehicle, VehicleType, generateId } from '@parkly/shared';
+import { PrismaClient, Prisma } from '@prisma/client';
+import {
+  User,
+  UserRole,
+  Vehicle,
+  DriverKyc,
+  GovIdType,
+  generateId,
+  ConflictError,
+  NotFoundError,
+} from '@parkly/shared';
+import { vehicleService, type CreateVehicleInput } from './vehicleService';
 
-export const prisma = new PrismaClient();
+const defaultPrisma = new PrismaClient();
 
-export interface CreateVehicleInput {
-  licensePlate: string;
-  vehicleType: VehicleType;
-  make?: string;
-  model?: string;
-  color?: string;
-  isDefault?: boolean;
+export interface UpsertDriverKycInput {
+  fullName: string;
+  dateOfBirth?: string;
+  address?: string;
+  emergencyContact?: string;
+  drivingLicenseNumber: string;
+  drivingLicenseExpiry?: string;
+  drivingLicenseFrontUrl: string;
+  drivingLicenseBackUrl?: string;
+  govIdType: GovIdType;
+  govIdNumberMasked: string;
+  govIdDocumentUrl: string;
+  vehiclePlate: string;
+  rcNumber: string;
+  rcDocumentUrl: string;
+  insuranceDocumentUrl?: string;
+  selfieUrl?: string;
 }
 
 export class UserService {
+  constructor(private readonly prisma: PrismaClient = defaultPrisma) {}
+
   /**
    * Find a user by phone number.
    */
   async findByPhone(phone: string): Promise<User | null> {
-    const user = await prisma.user.findUnique({ where: { phone } });
-    return user ? this.mapUser(user) : null;
+    const user = await this.prisma.user.findUnique({ where: { phone } });
+    return user && !user.deletedAt ? this.mapUser(user) : null;
   }
 
   /**
    * Find a user by ID.
    */
   async findById(id: string): Promise<User | null> {
-    const user = await prisma.user.findUnique({ where: { id } });
-    return user ? this.mapUser(user) : null;
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    return user && !user.deletedAt ? this.mapUser(user) : null;
   }
 
   /**
    * Create a new user (driver by default).
    */
   async createUser(phone: string, name: string, role: UserRole = 'driver'): Promise<User> {
-    const user = await prisma.user.create({
+    const user = await this.prisma.user.create({
       data: {
         id: generateId(),
         phone,
@@ -61,125 +83,259 @@ export class UserService {
   }
 
   /**
-   * Update user profile (and optional host bank info).
+   * Update user profile (and optional host bank settlement fields).
    */
   async updateUser(
     id: string,
-    data: Partial<Pick<User, 'name' | 'email'>> & { bankAccount?: string; ifscCode?: string },
+    data: { name?: string; email?: string | null; bankAccount?: string; ifscCode?: string },
   ): Promise<User> {
-    const { bankAccount, ifscCode, ...userFields } = data;
-    const user = await prisma.user.update({
-      where: { id },
-      data: userFields,
-    });
+    const existing = await this.prisma.user.findUnique({ where: { id } });
+    if (!existing || existing.deletedAt) {
+      throw new NotFoundError('User not found');
+    }
 
-    if ((bankAccount || ifscCode) && user.role === 'host') {
-      await prisma.host.updateMany({
-        where: { userId: id },
-        data: {
-          ...(bankAccount ? { bankAccountNumber: bankAccount } : {}),
-          ...(ifscCode ? { ifscCode } : {}),
+    const updateData: Prisma.UserUpdateInput = {};
+    if (data.name !== undefined) {
+      updateData.name = data.name.trim();
+    }
+    if (data.email !== undefined) {
+      const normalizedEmail = data.email ? data.email.trim().toLowerCase() : null;
+      updateData.email = normalizedEmail || null;
+    }
+
+    try {
+      const user = await this.prisma.user.update({
+        where: { id },
+        data: updateData,
+      });
+
+      if ((data.bankAccount || data.ifscCode) && user.role === 'host') {
+        await this.prisma.host.updateMany({
+          where: { userId: id },
+          data: {
+            ...(data.bankAccount ? { bankAccountNumber: data.bankAccount.trim() } : {}),
+            ...(data.ifscCode ? { ifscCode: data.ifscCode.trim().toUpperCase() } : {}),
+          },
+        });
+      }
+
+      return this.mapUser(user);
+    } catch (err: unknown) {
+      const prismaCode = (err as { code?: string })?.code;
+      if (prismaCode === 'P2002') {
+        throw new ConflictError('Email address is already in use', 'email');
+      }
+      throw err;
+    }
+  }
+
+  async listVehicles(userId: string): Promise<Vehicle[]> {
+    return vehicleService.listVehicles(userId);
+  }
+
+  async upsertVehicle(userId: string, input: CreateVehicleInput): Promise<Vehicle> {
+    return vehicleService.createVehicle(userId, input);
+  }
+
+  async setDefaultVehicle(userId: string, vehicleId: string): Promise<Vehicle> {
+    return vehicleService.setDefaultVehicle(userId, vehicleId);
+  }
+
+  async deleteVehicle(userId: string, vehicleId: string): Promise<{ deleted: true; id: string }> {
+    return vehicleService.deleteVehicle(userId, vehicleId);
+  }
+
+  /**
+   * Upgrade a driver account to host so private homeowners can list vacant parking spaces.
+   */
+  async becomeHost(
+    userId: string,
+    input?: { businessName?: string; bankAccount?: string; ifscCode?: string },
+  ): Promise<User> {
+    const existing = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!existing || existing.deletedAt) {
+      throw new NotFoundError('User not found');
+    }
+
+    const nextRole: UserRole = existing.role === 'admin' ? 'admin' : 'host';
+    const user = await this.prisma.$transaction(async (tx) => {
+      const updatedUser = existing.role === nextRole
+        ? existing
+        : await tx.user.update({
+            where: { id: userId },
+            data: { role: nextRole },
+          });
+
+      const hostName = input?.businessName?.trim() || `${updatedUser.name} · Private Parking`;
+      await tx.host.upsert({
+        where: { userId },
+        update: {
+          ...(input?.businessName?.trim() ? { businessName: input.businessName.trim() } : {}),
+          ...(input?.bankAccount?.trim() ? { bankAccountNumber: input.bankAccount.trim() } : {}),
+          ...(input?.ifscCode?.trim() ? { ifscCode: input.ifscCode.trim().toUpperCase() } : {}),
+        },
+        create: {
+          id: generateId(),
+          userId,
+          businessName: hostName,
+          ...(input?.bankAccount?.trim() ? { bankAccountNumber: input.bankAccount.trim() } : {}),
+          ...(input?.ifscCode?.trim() ? { ifscCode: input.ifscCode.trim().toUpperCase() } : {}),
+          verificationStatus: 'pending',
+          totalEarnings: 0,
+          totalPayouts: 0,
         },
       });
-    }
+
+      return updatedUser;
+    });
 
     return this.mapUser(user);
   }
 
   /**
-   * List active (non-deleted) vehicles owned by a user.
+   * Fetch stored Driver KYC & RC verification submission for the authenticated user.
    */
-  async listVehicles(userId: string): Promise<Vehicle[]> {
-    const rows = await prisma.vehicle.findMany({
-      where: { userId, deletedAt: null },
-      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
-    });
-    return rows.map((v) => this.mapVehicle(v));
+  async getDriverKyc(userId: string): Promise<DriverKyc | null> {
+    const kyc = await this.prisma.driverKyc.findUnique({ where: { userId } });
+    return kyc ? this.mapDriverKyc(kyc) : null;
   }
 
   /**
-   * Register or re-bind a vehicle for the authenticated user.
+   * Store Driver KYC (Driving Licence, Vehicle Reg, RC Book, Govt ID) for team verification.
    */
-  async upsertVehicle(userId: string, input: CreateVehicleInput): Promise<Vehicle> {
-    const normalizedPlate = input.licensePlate.trim().toUpperCase().replace(/\s+/g, '');
-    const existing = await prisma.vehicle.findUnique({ where: { licensePlate: normalizedPlate } });
-
-    if (existing && existing.userId !== userId && !existing.deletedAt) {
-      throw new Error('VEHICLE_OWNED_BY_OTHER_USER');
+  async upsertDriverKyc(userId: string, input: UpsertDriverKycInput): Promise<DriverKyc> {
+    const existingUser = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!existingUser || existingUser.deletedAt) {
+      throw new NotFoundError('User not found');
     }
 
-    if (input.isDefault) {
-      await prisma.vehicle.updateMany({
-        where: { userId, deletedAt: null },
-        data: { isDefault: false },
+    const normalizedPlate = input.vehiclePlate.trim().toUpperCase().replace(/\s+/g, '');
+    const normalizedDl = input.drivingLicenseNumber.trim().toUpperCase().replace(/\s+/g, '');
+    const normalizedRc = input.rcNumber.trim().toUpperCase().replace(/\s+/g, '');
+
+    const saved = await this.prisma.$transaction(async (tx) => {
+      const matchedVehicle = await tx.vehicle.findFirst({
+        where: { userId, licensePlate: normalizedPlate, deletedAt: null },
       });
-    }
 
-    const row = existing
-      ? await prisma.vehicle.update({
-          where: { id: existing.id },
+      if (matchedVehicle) {
+        await tx.vehicle.update({
+          where: { id: matchedVehicle.id },
           data: {
-            userId,
-            vehicleType: input.vehicleType,
-            make: input.make ?? existing.make,
-            model: input.model ?? existing.model,
-            color: input.color ?? existing.color,
-            isDefault: input.isDefault ?? existing.isDefault,
-            deletedAt: null,
-          },
-        })
-      : await prisma.vehicle.create({
-          data: {
-            id: generateId(),
-            userId,
-            licensePlate: normalizedPlate,
-            vehicleType: input.vehicleType,
-            make: input.make || null,
-            model: input.model || null,
-            color: input.color || null,
-            isDefault: input.isDefault ?? true,
+            rcNumber: normalizedRc,
+            rcDocumentUrl: input.rcDocumentUrl.trim(),
+            verificationStatus: 'pending',
           },
         });
+      }
 
-    return this.mapVehicle(row);
-  }
-
-  /**
-   * Soft-delete a vehicle owned by the user.
-   */
-  async deleteVehicle(userId: string, vehicleId: string): Promise<boolean> {
-    const existing = await prisma.vehicle.findUnique({ where: { id: vehicleId } });
-    if (!existing || existing.userId !== userId || existing.deletedAt) {
-      return false;
-    }
-    await prisma.vehicle.update({
-      where: { id: vehicleId },
-      data: { deletedAt: new Date(), isDefault: false },
+      return tx.driverKyc.upsert({
+        where: { userId },
+        update: {
+          fullName: input.fullName.trim(),
+          dateOfBirth: input.dateOfBirth?.trim() || null,
+          address: input.address?.trim() || null,
+          emergencyContact: input.emergencyContact?.trim() || null,
+          drivingLicenseNumber: normalizedDl,
+          drivingLicenseExpiry: input.drivingLicenseExpiry?.trim() || null,
+          drivingLicenseFrontUrl: input.drivingLicenseFrontUrl.trim(),
+          drivingLicenseBackUrl: input.drivingLicenseBackUrl?.trim() || null,
+          govIdType: input.govIdType,
+          govIdNumberMasked: input.govIdNumberMasked.trim(),
+          govIdDocumentUrl: input.govIdDocumentUrl.trim(),
+          vehicleId: matchedVehicle?.id || null,
+          vehiclePlate: normalizedPlate,
+          rcNumber: normalizedRc,
+          rcDocumentUrl: input.rcDocumentUrl.trim(),
+          insuranceDocumentUrl: input.insuranceDocumentUrl?.trim() || null,
+          selfieUrl: input.selfieUrl?.trim() || null,
+          status: 'pending',
+          reviewNotes: null,
+          reviewedBy: null,
+          reviewedAt: null,
+          submittedAt: new Date(),
+        },
+        create: {
+          id: generateId(),
+          userId,
+          fullName: input.fullName.trim(),
+          dateOfBirth: input.dateOfBirth?.trim() || null,
+          address: input.address?.trim() || null,
+          emergencyContact: input.emergencyContact?.trim() || null,
+          drivingLicenseNumber: normalizedDl,
+          drivingLicenseExpiry: input.drivingLicenseExpiry?.trim() || null,
+          drivingLicenseFrontUrl: input.drivingLicenseFrontUrl.trim(),
+          drivingLicenseBackUrl: input.drivingLicenseBackUrl?.trim() || null,
+          govIdType: input.govIdType,
+          govIdNumberMasked: input.govIdNumberMasked.trim(),
+          govIdDocumentUrl: input.govIdDocumentUrl.trim(),
+          vehicleId: matchedVehicle?.id || null,
+          vehiclePlate: normalizedPlate,
+          rcNumber: normalizedRc,
+          rcDocumentUrl: input.rcDocumentUrl.trim(),
+          insuranceDocumentUrl: input.insuranceDocumentUrl?.trim() || null,
+          selfieUrl: input.selfieUrl?.trim() || null,
+          status: 'pending',
+        },
+      });
     });
-    return true;
+
+    return this.mapDriverKyc(saved);
   }
 
-  private mapVehicle(raw: {
+  private mapDriverKyc(raw: {
     id: string;
     userId: string;
-    licensePlate: string;
-    vehicleType: string;
-    make: string | null;
-    model: string | null;
-    color: string | null;
-    isDefault: boolean;
-    createdAt: Date;
-  }): Vehicle {
+    fullName: string;
+    dateOfBirth: string | null;
+    address: string | null;
+    emergencyContact: string | null;
+    drivingLicenseNumber: string;
+    drivingLicenseExpiry: string | null;
+    drivingLicenseFrontUrl: string;
+    drivingLicenseBackUrl: string | null;
+    govIdType: string;
+    govIdNumberMasked: string;
+    govIdDocumentUrl: string;
+    vehicleId: string | null;
+    vehiclePlate: string;
+    rcNumber: string;
+    rcDocumentUrl: string;
+    insuranceDocumentUrl: string | null;
+    selfieUrl: string | null;
+    status: string;
+    reviewNotes: string | null;
+    reviewedBy: string | null;
+    reviewedAt: Date | null;
+    submittedAt: Date;
+    updatedAt: Date;
+  }): DriverKyc {
     return {
       id: raw.id,
       userId: raw.userId,
-      licensePlate: raw.licensePlate,
-      vehicleType: raw.vehicleType as VehicleType,
-      make: raw.make || undefined,
-      model: raw.model || undefined,
-      color: raw.color || undefined,
-      isDefault: raw.isDefault,
-      createdAt: raw.createdAt.toISOString(),
+      fullName: raw.fullName,
+      dateOfBirth: raw.dateOfBirth || undefined,
+      address: raw.address || undefined,
+      emergencyContact: raw.emergencyContact || undefined,
+      drivingLicenseNumber: raw.drivingLicenseNumber,
+      drivingLicenseExpiry: raw.drivingLicenseExpiry || undefined,
+      drivingLicenseFrontUrl: raw.drivingLicenseFrontUrl,
+      drivingLicenseBackUrl: raw.drivingLicenseBackUrl || undefined,
+      govIdType: raw.govIdType as GovIdType,
+      govIdNumberMasked: raw.govIdNumberMasked,
+      govIdDocumentUrl: raw.govIdDocumentUrl,
+      vehicleId: raw.vehicleId || undefined,
+      vehiclePlate: raw.vehiclePlate,
+      rcNumber: raw.rcNumber,
+      rcDocumentUrl: raw.rcDocumentUrl,
+      insuranceDocumentUrl: raw.insuranceDocumentUrl || undefined,
+      selfieUrl: raw.selfieUrl || undefined,
+      status: raw.status as DriverKyc['status'],
+      reviewNotes: raw.reviewNotes || undefined,
+      reviewedBy: raw.reviewedBy || undefined,
+      reviewedAt: raw.reviewedAt ? raw.reviewedAt.toISOString() : undefined,
+      submittedAt: raw.submittedAt.toISOString(),
+      updatedAt: raw.updatedAt.toISOString(),
     };
   }
 
@@ -207,3 +363,4 @@ export class UserService {
 }
 
 export const userService = new UserService();
+export type { CreateVehicleInput };

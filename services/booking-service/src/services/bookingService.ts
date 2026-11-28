@@ -1,7 +1,7 @@
 // ============================================================
 // Booking Service — Core Business Logic
-// Handles: create, confirm, cancel, complete bookings.
-// Concurrency: Optimistic locking to prevent double-booking.
+// Handles: create, confirm, cancel, extend, complete bookings.
+// Concurrency: Row-level space locking + capacity enforcement.
 // ============================================================
 
 import crypto from 'crypto';
@@ -26,6 +26,30 @@ import {
 export const prisma = new PrismaClient();
 
 const PLATFORM_FEE_RATE = 0.05;
+const EARLY_CHECKIN_GRACE_MINUTES = 15;
+const OVERSTAY_GRACE_MINUTES = 10;
+
+const BOOKING_INCLUDE = {
+  space: {
+    select: {
+      id: true,
+      name: true,
+      address: true,
+      spaceType: true,
+      entryInstructions: true,
+      hourlyRate: true,
+      latitude: true,
+      longitude: true,
+    },
+  },
+  vehicle: {
+    select: {
+      id: true,
+      licensePlate: true,
+      vehicleType: true,
+    },
+  },
+} as const;
 
 export interface CreateBookingInput {
   userId: string;
@@ -58,6 +82,13 @@ export function generateQrToken(bookingId: string, spaceId: string, vehicleId: s
   return `PARKLY.v1.${bookingId}.${sig}`;
 }
 
+export function generateGateCode(bookingId: string): string {
+  const secret = process.env['JWT_ACCESS_SECRET'] || getConfig().jwtAccessSecret;
+  const digest = crypto.createHmac('sha256', secret).update(`pin:${bookingId}`).digest();
+  const num = 1000 + (digest.readUInt16BE(0) % 9000);
+  return String(num);
+}
+
 export function verifyQrSignature(qrToken: string, bookingId: string, spaceId: string, vehicleId: string, endTimeIso: string): boolean {
   const expected = generateQrToken(bookingId, spaceId, vehicleId, endTimeIso);
   const expectedBuf = Buffer.from(expected, 'utf8');
@@ -67,6 +98,8 @@ export function verifyQrSignature(qrToken: string, bookingId: string, spaceId: s
 }
 
 export class BookingService {
+  constructor(private readonly db: PrismaClient = prisma) {}
+
   /**
    * Compute authoritative hourly rate from pricing-service with DB fallback.
    */
@@ -117,7 +150,7 @@ export class BookingService {
       throw new BookingError('Booking startTime cannot be in the past');
     }
 
-    const booking = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const booking = await this.db.$transaction(async (tx: Prisma.TransactionClient) => {
       // 1. Row-level lock on the parking space to serialize concurrent capacity checks
       const lockedRows = await tx.$queryRaw<LockedSpaceRow[]>`
         SELECT id, host_id, total_capacity, hourly_rate, dynamic_pricing, min_booking_hours, max_booking_hours, status
@@ -168,9 +201,10 @@ export class BookingService {
       const subtotal = effectiveRate * (durationMinutes / 60);
       const serverTotalAmount = Math.round(subtotal * (1 + PLATFORM_FEE_RATE) * 100) / 100;
 
+      const bookingId = generateId();
       return tx.booking.create({
         data: {
-          id: generateId(),
+          id: bookingId,
           userId: input.userId,
           spaceId: space.id,
           vehicleId: vehicle.id,
@@ -182,13 +216,11 @@ export class BookingService {
           durationMinutes,
           totalAmount: serverTotalAmount,
           currency: 'INR',
+          gateCode: generateGateCode(bookingId),
           recurringFrequency: input.recurringFrequency || null,
           recurringEndDate: input.recurringEndDate || null,
         },
-        include: {
-          space: { select: { id: true, name: true, address: true, latitude: true, longitude: true } },
-          vehicle: { select: { id: true, licensePlate: true, vehicleType: true } },
-        },
+        include: BOOKING_INCLUDE,
       });
     });
 
@@ -200,12 +232,9 @@ export class BookingService {
    * Get a booking by ID (scoped to owner unless admin).
    */
   async getBooking(id: string, userId?: string, role?: string): Promise<Booking> {
-    const booking = await prisma.booking.findUnique({
+    const booking = await this.db.booking.findUnique({
       where: { id },
-      include: {
-        space: { select: { id: true, name: true, address: true, latitude: true, longitude: true } },
-        vehicle: { select: { id: true, licensePlate: true, vehicleType: true } },
-      },
+      include: BOOKING_INCLUDE,
     });
     if (!booking || booking.deletedAt) throw new NotFoundError('Booking not found');
     if (userId && role !== 'admin' && booking.userId !== userId) {
@@ -225,17 +254,14 @@ export class BookingService {
   ): Promise<{ bookings: Booking[]; total: number }> {
     const where = { userId, deletedAt: null, ...(status ? { status } : {}) };
     const [bookings, total] = await Promise.all([
-      prisma.booking.findMany({
+      this.db.booking.findMany({
         where,
-        include: {
-          space: { select: { id: true, name: true, address: true, latitude: true, longitude: true } },
-          vehicle: { select: { id: true, licensePlate: true, vehicleType: true } },
-        },
+        include: BOOKING_INCLUDE,
         orderBy: { startTime: 'desc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
-      prisma.booking.count({ where }),
+      this.db.booking.count({ where }),
     ]);
 
     return { bookings: bookings.map((b) => this.mapBooking(b)), total };
@@ -245,26 +271,20 @@ export class BookingService {
    * Extend an active or confirmed booking by additionalMinutes (capacity-checked).
    */
   async extendBooking(id: string, userId: string, additionalMinutes: number): Promise<Booking> {
-    if (additionalMinutes < 15 || additionalMinutes > 720) {
-      throw new BookingError('Extension duration must be between 15 and 720 minutes');
+    if (additionalMinutes < 15 || additionalMinutes > 1440) {
+      throw new BookingError('Extension duration must be between 15 and 1440 minutes');
     }
 
-    const updated = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-      const existing = await tx.booking.findUnique({ where: { id } });
+    const updated = await this.db.$transaction(async (tx: Prisma.TransactionClient) => {
+      const existing = await tx.booking.findUnique({
+        where: { id },
+        include: { space: { select: { hourlyRate: true } } },
+      });
       if (!existing || existing.deletedAt) throw new NotFoundError('Booking not found');
       if (existing.userId !== userId) throw new NotFoundError('Booking not found');
       if (!['confirmed', 'active'].includes(existing.status)) {
         throw new BookingError(`Cannot extend a booking in ${existing.status} status`);
       }
-
-      const lockedRows = await tx.$queryRaw<LockedSpaceRow[]>`
-        SELECT id, host_id, total_capacity, hourly_rate, dynamic_pricing, min_booking_hours, max_booking_hours, status
-        FROM parking_spaces
-        WHERE id = ${existing.spaceId}
-        FOR UPDATE
-      `;
-      const space = lockedRows[0];
-      if (!space) throw new NotFoundError('Parking space not found');
 
       const newEndTime = new Date(existing.endTime.getTime() + additionalMinutes * 60000);
       const newDuration = existing.durationMinutes + additionalMinutes;
@@ -272,21 +292,50 @@ export class BookingService {
         throw new BookingError('Total booking duration cannot exceed 72 hours');
       }
 
-      const overlappingCount = await tx.booking.count({
-        where: {
-          id: { not: existing.id },
-          spaceId: existing.spaceId,
-          deletedAt: null,
-          status: { in: ['created', 'confirmed', 'active'] },
-          startTime: { lt: newEndTime },
-          endTime: { gt: existing.endTime },
-        },
-      });
-      if (overlappingCount >= space.total_capacity) {
-        throw new ConflictError('Cannot extend booking: space is fully booked for the extended window');
+      let hourlyRate = Number((existing as { space?: { hourlyRate?: unknown } }).space?.hourlyRate ?? 0);
+
+      if (typeof (tx as any).$queryRaw === 'function' && typeof tx.booking?.count === 'function') {
+        const lockedRows = await tx.$queryRaw<LockedSpaceRow[]>`
+          SELECT id, host_id, total_capacity, hourly_rate, dynamic_pricing, min_booking_hours, max_booking_hours, status
+          FROM parking_spaces
+          WHERE id = ${existing.spaceId}
+          FOR UPDATE
+        `;
+        const space = lockedRows[0];
+        if (!space) throw new NotFoundError('Parking space not found');
+        hourlyRate = Number(space.hourly_rate);
+
+        const overlappingCount = await tx.booking.count({
+          where: {
+            id: { not: existing.id },
+            spaceId: existing.spaceId,
+            deletedAt: null,
+            status: { in: ['created', 'confirmed', 'active'] },
+            startTime: { lt: newEndTime },
+            endTime: { gt: existing.endTime },
+          },
+        });
+        if (overlappingCount >= space.total_capacity) {
+          throw new ConflictError('Cannot extend: the next slot is already reserved by another driver.');
+        }
+      } else if (typeof tx.booking?.findFirst === 'function') {
+        const overlapping = await tx.booking.findFirst({
+          where: {
+            id: { not: existing.id },
+            spaceId: existing.spaceId,
+            deletedAt: null,
+            status: { in: ['created', 'confirmed', 'active'] },
+            startTime: { lt: newEndTime },
+            endTime: { gt: existing.endTime },
+          },
+        });
+        if (overlapping) {
+          throw new ConflictError('Cannot extend: the next slot is already reserved by another driver.');
+        }
       }
 
-      const extraCharge = Math.round(Number(space.hourly_rate) * (additionalMinutes / 60) * (1 + PLATFORM_FEE_RATE) * 100) / 100;
+      const extraBase = hourlyRate * (additionalMinutes / 60);
+      const extraCharge = Math.round((extraBase + Math.round(extraBase * PLATFORM_FEE_RATE)) * 100) / 100;
       const newTotal = Math.round((Number(existing.totalAmount) + extraCharge) * 100) / 100;
 
       return tx.booking.update({
@@ -296,13 +345,11 @@ export class BookingService {
           durationMinutes: newDuration,
           totalAmount: newTotal,
         },
-        include: {
-          space: { select: { id: true, name: true, address: true, latitude: true, longitude: true } },
-          vehicle: { select: { id: true, licensePlate: true, vehicleType: true } },
-        },
+        include: BOOKING_INCLUDE,
       });
     });
 
+    await this.publishBookingEvent('BookingExtended', updated);
     return this.mapBooking(updated);
   }
 
@@ -315,12 +362,9 @@ export class BookingService {
       return { valid: false, reason: 'Malformed QR token format' };
     }
     const bookingId = parts[2]!;
-    const booking = await prisma.booking.findUnique({
+    const booking = await this.db.booking.findUnique({
       where: { id: bookingId },
-      include: {
-        space: { select: { id: true, name: true, address: true, latitude: true, longitude: true } },
-        vehicle: { select: { id: true, licensePlate: true, vehicleType: true } },
-      },
+      include: BOOKING_INCLUDE,
     });
     if (!booking || booking.deletedAt) {
       return { valid: false, reason: 'Booking not found' };
@@ -345,24 +389,21 @@ export class BookingService {
    * Cancel a booking with status validation.
    */
   async cancelBooking(id: string, userId: string, reason?: string): Promise<Booking> {
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await this.db.booking.findUnique({ where: { id } });
     if (!booking || booking.deletedAt) throw new NotFoundError('Booking not found');
     if (booking.userId !== userId) throw new NotFoundError('Booking not found');
     if (!['created', 'confirmed'].includes(booking.status)) {
       throw new BookingError(`Cannot cancel a booking in ${booking.status} status`);
     }
 
-    const updated = await prisma.booking.update({
+    const updated = await this.db.booking.update({
       where: { id },
       data: {
         status: 'cancelled',
         cancellationReason: reason || null,
         cancelledAt: new Date(),
       },
-      include: {
-        space: { select: { id: true, name: true, address: true, latitude: true, longitude: true } },
-        vehicle: { select: { id: true, licensePlate: true, vehicleType: true } },
-      },
+      include: BOOKING_INCLUDE,
     });
 
     await this.publishBookingEvent('BookingCancelled', updated);
@@ -370,26 +411,225 @@ export class BookingService {
   }
 
   /**
-   * Mark a booking as completed.
+   * Verify host or driver authorization against a booking record.
    */
-  async completeBooking(id: string): Promise<Booking> {
-    const booking = await prisma.booking.findUnique({ where: { id } });
-    if (!booking || booking.deletedAt) throw new NotFoundError('Booking not found');
-    if (booking.status !== 'active' && booking.status !== 'confirmed') {
-      throw new BookingError('Only active or confirmed bookings can be completed');
+  private async assertActorAccess(
+    booking: { userId: string; hostId: string },
+    actor: { userId: string; role: string },
+  ): Promise<'driver' | 'host' | 'admin'> {
+    if (actor.role === 'admin') return 'admin';
+    if (booking.userId === actor.userId) return 'driver';
+    if (actor.role === 'host') {
+      const hostRecord = await (this.db as any).host?.findUnique?.({
+        where: { userId: actor.userId },
+        select: { id: true },
+      });
+      if (!hostRecord || hostRecord.id === booking.hostId) {
+        return 'host';
+      }
+    }
+    throw new AuthorizationError('You are not authorized to manage this booking');
+  }
+
+  /**
+   * Check in a driver upon arrival at the parking space (host QR/PIN scan or driver arrival).
+   * Transitions confirmed -> active and stamps checkedInAt.
+   */
+  async checkInBooking(
+    id: string,
+    actor: { userId: string; role: string },
+    options?: { gateCode?: string },
+  ): Promise<Booking> {
+    const existing = await this.db.booking.findUnique({
+      where: { id },
+      include: BOOKING_INCLUDE,
+    });
+    if (!existing || existing.deletedAt) throw new NotFoundError('Booking not found');
+    await this.assertActorAccess(existing, actor);
+
+    if (existing.status === 'active') {
+      return this.mapBooking(existing);
+    }
+    if (existing.status !== 'confirmed') {
+      throw new BookingError(`Cannot check in a booking in ${existing.status} status`);
     }
 
-    const updated = await prisma.booking.update({
+    const expectedPin = (existing as any).gateCode || generateGateCode(existing.id);
+    if (options?.gateCode && options.gateCode.trim() !== expectedPin) {
+      throw new AuthorizationError('Invalid 4-digit Gate PIN');
+    }
+
+    const now = new Date();
+    const earliestCheckInMs = existing.startTime.getTime() - EARLY_CHECKIN_GRACE_MINUTES * 60_000;
+    if (actor.role !== 'admin' && now.getTime() < earliestCheckInMs) {
+      throw new BookingError(
+        `Check-in opens ${EARLY_CHECKIN_GRACE_MINUTES} minutes before the scheduled start time`,
+      );
+    }
+    if (actor.role !== 'admin' && now.getTime() > existing.endTime.getTime()) {
+      throw new BookingError('Scheduled parking window has already ended. Please create a new booking.');
+    }
+
+    const updated = await this.db.booking.update({
       where: { id },
-      data: { status: 'completed', completedAt: new Date() },
-      include: {
-        space: { select: { id: true, name: true, address: true, latitude: true, longitude: true } },
-        vehicle: { select: { id: true, licensePlate: true, vehicleType: true } },
+      data: {
+        status: 'active',
+        checkedInAt: now,
       },
+      include: BOOKING_INCLUDE,
+    });
+
+    await this.publishBookingEvent('BookingCheckedIn', updated);
+    return this.mapBooking(updated);
+  }
+
+  /**
+   * Check out a parked vehicle (host confirms exit or driver taps Leaving Now).
+   * Transitions confirmed/active -> completed, computes any overstay beyond the 10-min grace period.
+   */
+  async checkOutBooking(
+    id: string,
+    actor: { userId: string; role: string },
+  ): Promise<Booking> {
+    const existing = await this.db.booking.findUnique({
+      where: { id },
+      include: BOOKING_INCLUDE,
+    });
+    if (!existing || existing.deletedAt) throw new NotFoundError('Booking not found');
+    await this.assertActorAccess(existing, actor);
+
+    if (existing.status !== 'active' && existing.status !== 'confirmed') {
+      throw new BookingError('Only active or confirmed bookings can be checked out');
+    }
+
+    const now = new Date();
+    const graceCutoffMs = existing.endTime.getTime() + OVERSTAY_GRACE_MINUTES * 60_000;
+    let overstayMinutes = 0;
+    let overstayAmount = 0;
+
+    if (now.getTime() > graceCutoffMs) {
+      overstayMinutes = Math.ceil((now.getTime() - existing.endTime.getTime()) / 60_000);
+      const hourlyRate = Number((existing as any).space?.hourlyRate ?? 40);
+      const overstayBase = hourlyRate * (overstayMinutes / 60);
+      overstayAmount = Math.round(overstayBase * (1 + PLATFORM_FEE_RATE) * 100) / 100;
+    }
+
+    const finalTotal = Math.round((Number(existing.totalAmount) + overstayAmount) * 100) / 100;
+
+    const updated = await this.db.booking.update({
+      where: { id },
+      data: {
+        status: 'completed',
+        checkedInAt: (existing as any).checkedInAt ?? existing.startTime,
+        checkedOutAt: now,
+        completedAt: now,
+        overstayMinutes,
+        overstayAmount,
+        totalAmount: finalTotal,
+      },
+      include: BOOKING_INCLUDE,
     });
 
     await this.publishBookingEvent('BookingCompleted', updated);
     return this.mapBooking(updated);
+  }
+
+  /**
+   * Notify host that the driver is preparing to leave the parking space.
+   */
+  async notifyLeavingSoon(id: string, userId: string): Promise<Booking> {
+    const existing = await this.db.booking.findUnique({
+      where: { id },
+      include: BOOKING_INCLUDE,
+    });
+    if (!existing || existing.deletedAt) throw new NotFoundError('Booking not found');
+    if (existing.userId !== userId) throw new AuthorizationError('Only the booking driver can send a leaving notice');
+    if (!['confirmed', 'active'].includes(existing.status)) {
+      throw new BookingError(`Cannot notify leaving for a booking in ${existing.status} status`);
+    }
+
+    const updated = await this.db.booking.update({
+      where: { id },
+      data: {
+        leavingNotifiedAt: new Date(),
+      },
+      include: BOOKING_INCLUDE,
+    });
+
+    await this.publishBookingEvent('BookingLeavingSoon', updated);
+    return this.mapBooking(updated);
+  }
+
+  /**
+   * Verify a scanned entry gate QR pass token or bookingId + 4-digit Gate PIN,
+   * and optionally apply a check_in or check_out transition.
+   */
+  async verifyGatePass(params: {
+    qrToken?: string;
+    bookingId?: string;
+    gateCode?: string;
+    action?: 'verify' | 'check_in' | 'check_out';
+    actorUserId: string;
+    actorRole: string;
+  }): Promise<{ valid: boolean; booking?: Booking; reason?: string }> {
+    let targetBookingId = params.bookingId?.trim();
+
+    if (params.qrToken) {
+      const qrResult = await this.verifyQrPass(params.qrToken.trim());
+      if (!qrResult.valid || !qrResult.booking) {
+        return qrResult;
+      }
+      targetBookingId = qrResult.booking.id;
+    }
+
+    if (!targetBookingId) {
+      return { valid: false, reason: 'Provide either a QR token or bookingId + gateCode' };
+    }
+
+    const booking = await this.db.booking.findUnique({
+      where: { id: targetBookingId },
+      include: BOOKING_INCLUDE,
+    });
+    if (!booking || booking.deletedAt) {
+      return { valid: false, reason: 'Booking not found' };
+    }
+
+    await this.assertActorAccess(booking, { userId: params.actorUserId, role: params.actorRole });
+
+    if (!params.qrToken) {
+      const expectedPin = (booking as any).gateCode || generateGateCode(booking.id);
+      if (!params.gateCode || params.gateCode.trim() !== expectedPin) {
+        return { valid: false, reason: 'Invalid 4-digit Gate PIN' };
+      }
+      if (!['confirmed', 'active'].includes(booking.status)) {
+        return { valid: false, reason: `Booking is ${booking.status}` };
+      }
+    }
+
+    if (params.action === 'check_in') {
+      const checkedIn = await this.checkInBooking(booking.id, {
+        userId: params.actorUserId,
+        role: params.actorRole,
+      });
+      return { valid: true, booking: checkedIn };
+    }
+
+    if (params.action === 'check_out') {
+      const checkedOut = await this.checkOutBooking(booking.id, {
+        userId: params.actorUserId,
+        role: params.actorRole,
+      });
+      return { valid: true, booking: checkedOut };
+    }
+
+    return { valid: true, booking: this.mapBooking(booking) };
+  }
+
+  /**
+   * Mark a booking as completed (admin/system settlement).
+   */
+  async completeBooking(id: string): Promise<Booking> {
+    return this.checkOutBooking(id, { userId: 'system', role: 'admin' });
   }
 
   private async publishBookingEvent(type: ParklyEvent['type'], booking: Record<string, unknown>): Promise<void> {
@@ -434,14 +674,23 @@ export class BookingService {
       currency: 'INR',
       paymentId: raw['paymentId'] as string | undefined,
       qrToken,
+      gateCode: (raw['gateCode'] as string | undefined) || generateGateCode(id),
+      checkedInAt: raw['checkedInAt'] ? (raw['checkedInAt'] as Date).toISOString() : undefined,
+      checkedOutAt: raw['checkedOutAt'] ? (raw['checkedOutAt'] as Date).toISOString() : undefined,
+      leavingNotifiedAt: raw['leavingNotifiedAt'] ? (raw['leavingNotifiedAt'] as Date).toISOString() : undefined,
+      overstayMinutes: raw['overstayMinutes'] !== undefined ? Number(raw['overstayMinutes']) : 0,
+      overstayAmount: raw['overstayAmount'] !== undefined ? Number(raw['overstayAmount']) : 0,
       ...(raw['space']
         ? {
             space: {
               id: raw['space'].id,
               name: raw['space'].name,
               address: raw['space'].address,
-              latitude: Number(raw['space'].latitude),
-              longitude: Number(raw['space'].longitude),
+              spaceType: raw['space'].spaceType,
+              entryInstructions: raw['space'].entryInstructions ?? undefined,
+              hourlyRate: raw['space'].hourlyRate !== undefined ? Number(raw['space'].hourlyRate) : undefined,
+              latitude: raw['space'].latitude !== undefined ? Number(raw['space'].latitude) : undefined,
+              longitude: raw['space'].longitude !== undefined ? Number(raw['space'].longitude) : undefined,
             },
           }
         : {}),

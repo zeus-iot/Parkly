@@ -1,658 +1,711 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  TouchableOpacity,
   ScrollView,
   Alert,
   Linking,
   Modal,
   TextInput,
   ActivityIndicator,
+  KeyboardAvoidingView,
   Platform,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../src/store/auth.store';
-import { authApi, bookingApi, notificationApi } from '../../src/api/client';
-import { cacheGet, cacheSet, CACHE_KEYS } from '../../src/utils/cache';
-import { colors } from '../../src/constants/theme';
-
-interface Vehicle {
-  id: string;
-  licensePlate: string;
-  vehicleType: string;
-  make?: string;
-  model?: string;
-}
-
-interface NotificationItem {
-  id: string;
-  title?: string;
-  message: string;
-  read?: boolean;
-  createdAt?: string;
-}
-
-interface SavedPlace {
-  id: string;
-  label: string;
-  query: string;
-}
+import { useDriverStore } from '../../src/store/driver.store';
+import { useKycStore } from '../../src/store/kyc.store';
+import { bookingApi } from '../../src/api/client';
+import { cacheGet, CACHE_KEYS } from '../../src/utils/cache';
+import { colors, theme } from '../../src/constants/theme';
+import { PressScale, triggerHaptic } from '../../src/components/Motion';
+import { OfflineBanner } from '../../src/components/OfflineBanner';
+import { classifyApiError } from '../../src/utils/apiErrors';
 
 interface MenuItemProps {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   subtitle?: string;
-  onPress: () => void;
   color?: string;
+  bgTint?: string;
+  onPress: () => void;
 }
 
-function MenuItem({ icon, label, subtitle, onPress, color = colors.primary }: MenuItemProps) {
+function MenuItem({
+  icon,
+  label,
+  subtitle,
+  color = colors.navy,
+  bgTint = colors.cardElevated,
+  onPress,
+}: MenuItemProps) {
   return (
-    <TouchableOpacity style={styles.menuItem} onPress={onPress}>
-      <View style={[styles.menuIcon, { backgroundColor: color + '20' }]}>
+    <PressScale onPress={onPress} haptic="selection" style={styles.menuItemWrap} contentStyle={styles.menuItem}>
+      <View style={[styles.menuIcon, { backgroundColor: bgTint }]}>
         <Ionicons name={icon} size={20} color={color} />
       </View>
       <View style={{ flex: 1 }}>
         <Text style={styles.menuLabel}>{label}</Text>
         {subtitle ? <Text style={styles.menuSub}>{subtitle}</Text> : null}
       </View>
-      <Ionicons name="chevron-forward" size={16} color={colors.border} />
-    </TouchableOpacity>
+      <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+    </PressScale>
   );
 }
 
 export default function ProfileScreen() {
-  const { user, isAuthenticated, logout } = useAuthStore();
-  const [stats, setStats] = useState({ count: 0, spent: 0, hours: 0 });
-  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
-  const [preferredUpi, setPreferredUpi] = useState('driver@okicici');
+  const { user, logout, updateProfile, isDemoMode, isOffline } = useAuthStore();
+  const {
+    vehicles,
+    savedPlaces,
+    upiMethods,
+    unreadCount,
+    loadVehicles,
+    loadSavedPlaces,
+    loadUpiMethods,
+    loadNotifications,
+  } = useDriverStore();
+  const driverKyc = useKycStore((s) => s.driverKyc);
+  const loadKycs = useKycStore((s) => s.loadKycs);
 
-  const [activeModal, setActiveModal] = useState<null | 'editProfile' | 'vehicles' | 'notifications' | 'payments' | 'places'>(null);
-  const [saving, setSaving] = useState(false);
-
-  // Edit Profile form
+  const [bookingCount, setBookingCount] = useState(0);
+  const [totalHours, setTotalHours] = useState(0);
+  const [editModalVisible, setEditModalVisible] = useState(false);
   const [editName, setEditName] = useState(user?.name || '');
   const [editEmail, setEditEmail] = useState(user?.email || '');
+  const [savingProfile, setSavingProfile] = useState(false);
 
-  // Add Vehicle form
-  const [newPlate, setNewPlate] = useState('');
-  const [newType, setNewType] = useState<'motorcycle' | 'compact' | 'sedan' | 'suv'>('sedan');
-  const [newMake, setNewMake] = useState('');
+  const insets = useSafeAreaInsets();
 
-  // Saved Place form
-  const [placeLabel, setPlaceLabel] = useState('');
-  const [placeQuery, setPlaceQuery] = useState('');
+  const refreshProfileStats = useCallback(async () => {
+    loadVehicles().catch(() => { });
+    loadSavedPlaces().catch(() => { });
+    loadUpiMethods().catch(() => { });
+    loadNotifications().catch(() => { });
+    loadKycs().catch(() => { });
 
-  useEffect(() => {
-    setEditName(user?.name || '');
-    setEditEmail(user?.email || '');
-  }, [user]);
+    const computeFromList = (list: any[]) => {
+      setBookingCount(list.length);
+      const mins = list.reduce((acc, b) => {
+        if (typeof b.durationMinutes === 'number' && b.durationMinutes > 0) {
+          return acc + b.durationMinutes;
+        }
+        const diff =
+          (new Date(b.endTime).getTime() - new Date(b.startTime).getTime()) / 60000;
+        return acc + (Number.isFinite(diff) && diff > 0 ? diff : 60);
+      }, 0);
+      setTotalHours(Math.round(mins / 60));
+    };
+
+    try {
+      const cached = await cacheGet<any[]>(CACHE_KEYS.RECENT_BOOKINGS);
+      if (cached && cached.length > 0) {
+        computeFromList(cached);
+      }
+
+      if (!isDemoMode) {
+        const { data } = await bookingApi.list();
+        const rawList = data?.data?.bookings || (Array.isArray(data?.data) ? data.data : []);
+        computeFromList(rawList);
+      }
+    } catch {
+      // Cached summary retained when offline
+    }
+  }, [isDemoMode, loadVehicles, loadSavedPlaces, loadUpiMethods, loadNotifications, loadKycs]);
 
   useFocusEffect(
     useCallback(() => {
-      loadProfileExtras();
-    }, [isAuthenticated]),
+      refreshProfileStats();
+    }, [refreshProfileStats]),
   );
 
-  const loadProfileExtras = async () => {
-    try {
-      const [cachedBookings, storedPlaces, storedUpi] = await Promise.all([
-        cacheGet<any[]>(CACHE_KEYS.RECENT_BOOKINGS),
-        cacheGet<SavedPlace[]>(CACHE_KEYS.SAVED_PLACES),
-        cacheGet<string>(CACHE_KEYS.PREFERRED_UPI),
-      ]);
-      if (storedPlaces) setSavedPlaces(storedPlaces);
-      if (storedUpi) setPreferredUpi(storedUpi);
-
-      let list = cachedBookings || [];
-      if (isAuthenticated) {
-        try {
-          const bRes = await bookingApi.list();
-          list = bRes.data?.data?.bookings || list;
-        } catch { }
-        try {
-          const vRes = await authApi.listVehicles();
-          setVehicles(vRes.data?.data?.vehicles || []);
-        } catch { }
-        try {
-          const nRes = await notificationApi.list();
-          const rawNotifs = nRes.data?.data;
-          setNotifications(Array.isArray(rawNotifs) ? rawNotifs : (rawNotifs?.notifications || []));
-        } catch { }
-      }
-
-      const spent = list.reduce((s, b) => s + Number(b.totalAmount || 0), 0);
-      const mins = list.reduce((s, b) => {
-        if (b.durationMinutes) return s + Number(b.durationMinutes);
-        if (b.startTime && b.endTime) {
-          return s + Math.max(0, Math.round((new Date(b.endTime).getTime() - new Date(b.startTime).getTime()) / 60000));
-        }
-        return s + 120;
-      }, 0);
-      setStats({ count: list.length, spent: Math.round(spent), hours: Math.round(mins / 60) });
-    } catch { }
+  const handleOpenEdit = () => {
+    setEditName(user?.name || '');
+    setEditEmail(user?.email || '');
+    setEditModalVisible(true);
   };
 
   const handleSaveProfile = async () => {
-    if (!editName.trim()) {
-      Alert.alert('Validation', 'Name cannot be empty.');
+    const trimmedName = editName.trim();
+    if (trimmedName.length < 2) {
+      Alert.alert('Invalid Name', 'Please enter your full name (at least 2 characters).');
       return;
     }
-    setSaving(true);
+
+    const trimmedEmail = editEmail.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      Alert.alert('Invalid Email', 'Please enter a valid email address or leave blank.');
+      return;
+    }
+
+    setSavingProfile(true);
     try {
-      const { data } = await authApi.updateProfile({
-        name: editName.trim(),
-        ...(editEmail.trim() ? { email: editEmail.trim() } : {}),
+      await updateProfile({
+        name: trimmedName,
+        email: trimmedEmail || null,
       });
-      if (data?.data?.user) {
-        useAuthStore.setState({ user: data.data.user });
-        await cacheSet(CACHE_KEYS.USER_PROFILE, data.data.user);
-      }
-      setActiveModal(null);
-      Alert.alert('Profile Updated', 'Your profile details have been saved.');
-    } catch (err: any) {
-      Alert.alert('Update Failed', err?.response?.data?.error?.message || 'Unable to save profile.');
+      triggerHaptic('success');
+      setEditModalVisible(false);
+    } catch (err) {
+      const classified = classifyApiError(err, 'Unable to update your profile.');
+      Alert.alert('Update Failed', classified.message);
     } finally {
-      setSaving(false);
+      setSavingProfile(false);
     }
-  };
-
-  const handleAddVehicle = async () => {
-    const cleaned = newPlate.trim().toUpperCase().replace(/\s+/g, '');
-    if (!/^[A-Z]{2}[0-9]{1,2}[A-Z]{1,3}[0-9]{4}$/.test(cleaned)) {
-      Alert.alert('Invalid Plate', 'Enter a valid Indian registration number (e.g. TN01AB1234).');
-      return;
-    }
-    setSaving(true);
-    try {
-      const { data } = await authApi.addVehicle({
-        licensePlate: cleaned,
-        vehicleType: newType,
-        ...(newMake.trim() ? { make: newMake.trim() } : {}),
-      });
-      const v = data?.data?.vehicle;
-      if (v) {
-        setVehicles((prev) => [v, ...prev.filter((item) => item.id !== v.id)]);
-      }
-      setNewPlate('');
-      setNewMake('');
-    } catch (err: any) {
-      Alert.alert('Could Not Add Vehicle', err?.response?.data?.error?.message || 'Registration failed.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDeleteVehicle = async (vehicleId: string) => {
-    try {
-      await authApi.deleteVehicle(vehicleId);
-      setVehicles((prev) => prev.filter((v) => v.id !== vehicleId));
-    } catch (err: any) {
-      Alert.alert('Error', err?.response?.data?.error?.message || 'Unable to remove vehicle.');
-    }
-  };
-
-  const handleMarkNotificationRead = async (id: string) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-    try {
-      await notificationApi.markRead(id);
-    } catch { }
-  };
-
-  const handleSaveUpi = async () => {
-    if (!preferredUpi.includes('@')) {
-      Alert.alert('Invalid UPI ID', 'Please enter a valid UPI VPA (e.g. name@okicici).');
-      return;
-    }
-    await cacheSet(CACHE_KEYS.PREFERRED_UPI, preferredUpi.trim());
-    setActiveModal(null);
-    Alert.alert('Saved', 'Default payment method updated.');
-  };
-
-  const handleAddPlace = async () => {
-    if (!placeLabel.trim() || !placeQuery.trim()) return;
-    const next = [{ id: String(Date.now()), label: placeLabel.trim(), query: placeQuery.trim() }, ...savedPlaces];
-    setSavedPlaces(next);
-    await cacheSet(CACHE_KEYS.SAVED_PLACES, next);
-    setPlaceLabel('');
-    setPlaceQuery('');
-  };
-
-  const handleRemovePlace = async (id: string) => {
-    const next = savedPlaces.filter((p) => p.id !== id);
-    setSavedPlaces(next);
-    await cacheSet(CACHE_KEYS.SAVED_PLACES, next);
   };
 
   const handleLogout = () => {
-    const runLogout = async () => {
-      await logout();
-      router.replace('/(auth)/login');
-    };
-    if (Platform.OS === 'web') {
-      if (typeof window !== 'undefined' && window.confirm('Are you sure you want to logout?')) {
-        void runLogout();
-      }
-      return;
-    }
-    Alert.alert('Logout', 'Are you sure you want to logout?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Logout',
-        style: 'destructive',
-        onPress: runLogout,
-      },
-    ]);
+    Alert.alert(
+      isDemoMode ? 'Exit Demo Mode' : 'Logout',
+      isDemoMode
+        ? 'Exit simulated demo session and return to mobile login?'
+        : 'Are you sure you want to logout?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: isDemoMode ? 'Exit Demo' : 'Logout',
+          style: 'destructive',
+          onPress: async () => {
+            triggerHaptic('medium');
+            await logout();
+            router.replace('/(auth)/login');
+          },
+        },
+      ],
+    );
   };
 
   const openLink = async (url: string, label: string) => {
     try {
       const supported = await Linking.canOpenURL(url);
-      if (supported) await Linking.openURL(url);
-      else Alert.alert(label, `Unable to open ${url} on this device.`);
+      if (supported) {
+        await Linking.openURL(url);
+      } else {
+        Alert.alert(label, `Unable to open ${url} on this device.`);
+      }
     } catch {
       Alert.alert(label, `Something went wrong opening ${label}.`);
     }
   };
 
+  const openHostPartnerApp = async () => {
+    try {
+      const supported = await Linking.canOpenURL('parkly-host://');
+      if (supported) {
+        await Linking.openURL('parkly-host://');
+        return;
+      }
+    } catch {
+      // Fallback to informational prompt when Parkly Host is not installed
+    }
+    Alert.alert(
+      'Parkly Host App',
+      'List driveways, verify Gate PINs, complete Host KYC, and track payouts in the dedicated Parkly Host app.',
+    );
+  };
+
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
-      {/* Profile Header */}
-      <View style={styles.profileHeader}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{user?.name?.charAt(0)?.toUpperCase() || 'P'}</Text>
+    <View style={styles.container}>
+      {isDemoMode ? (
+        <View style={styles.demoStrip}>
+          <Ionicons name="sparkles-outline" size={14} color={colors.navy} />
+          <Text style={styles.demoStripText}>DEMO MODE ACTIVE · Changes stay local</Text>
         </View>
-        <Text style={styles.userName}>{user?.name || 'Guest Driver'}</Text>
-        <Text style={styles.userPhone}>{user?.phone || 'Sign in to sync bookings & vehicles'}</Text>
-
-        <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-          <View style={styles.roleBadge}>
-            <Text style={styles.roleText}>{user?.role?.toUpperCase() || 'GUEST'}</Text>
-          </View>
-          {isAuthenticated ? (
-            <TouchableOpacity style={styles.editBadge} onPress={() => setActiveModal('editProfile')}>
-              <Ionicons name="create-outline" size={14} color={colors.text} />
-              <Text style={styles.editBadgeText}>Edit Profile</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity style={styles.editBadge} onPress={() => router.push('/(auth)/login')}>
-              <Ionicons name="log-in-outline" size={14} color={colors.text} />
-              <Text style={styles.editBadgeText}>Sign In</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      </View>
-
-      {/* Stats */}
-      <View style={styles.statsRow}>
-        {[
-          { label: 'Bookings', value: String(stats.count) },
-          { label: 'Total Spent', value: `₹${stats.spent}` },
-          { label: 'Parked', value: `${stats.hours}h` },
-        ].map((stat) => (
-          <View key={stat.label} style={styles.statCard}>
-            <Text style={styles.statValue}>{stat.value}</Text>
-            <Text style={styles.statLabel}>{stat.label}</Text>
-          </View>
-        ))}
-      </View>
-
-      {/* Account Menu */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Account</Text>
-        <View style={styles.menuCard}>
-          <MenuItem
-            icon="car-outline"
-            label="My Vehicles"
-            subtitle={vehicles.length > 0 ? `${vehicles.length} registered (${vehicles[0]!.licensePlate})` : 'Manage number plates'}
-            onPress={() => setActiveModal('vehicles')}
-          />
-          <MenuItem
-            icon="notifications-outline"
-            label="Notifications"
-            subtitle={`${notifications.filter((n) => !n.read).length} unread`}
-            onPress={() => setActiveModal('notifications')}
-          />
-          <MenuItem
-            icon="card-outline"
-            label="Payment Methods"
-            subtitle={`UPI: ${preferredUpi}`}
-            onPress={() => setActiveModal('payments')}
-          />
-          <MenuItem
-            icon="location-outline"
-            label="Saved Places"
-            subtitle={`${savedPlaces.length} shortcuts`}
-            onPress={() => setActiveModal('places')}
-          />
-        </View>
-      </View>
-
-      {/* Support */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Support</Text>
-        <View style={styles.menuCard}>
-          <MenuItem
-            icon="help-circle-outline"
-            label="Help Center"
-            color={colors.warning}
-            onPress={() => openLink('https://parkly.app/help', 'Help Center')}
-          />
-          <MenuItem
-            icon="chatbubble-outline"
-            label="Contact Support"
-            color={colors.warning}
-            onPress={() => openLink('mailto:support@parkly.app?subject=Parkly%20Support%20Request', 'Contact Support')}
-          />
-          <MenuItem
-            icon="document-text-outline"
-            label="Terms & Privacy"
-            color={colors.warning}
-            onPress={() => openLink('https://parkly.app/legal', 'Terms & Privacy')}
-          />
-        </View>
-      </View>
-
-      {isAuthenticated && (
-        <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-          <Ionicons name="log-out-outline" size={20} color={colors.danger} />
-          <Text style={styles.logoutText}>Logout</Text>
-        </TouchableOpacity>
+      ) : (
+        <OfflineBanner
+          visible={isOffline}
+          message="Offline Mode — Profile updates require connectivity"
+        />
       )}
 
-      <Text style={styles.version}>Parkly v1.0.0 by ZEUS Technologies</Text>
-
-      {/* Shared In-App Management Modal */}
-      <Modal visible={activeModal !== null} animationType="slide" transparent onRequestClose={() => setActiveModal(null)}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {activeModal === 'editProfile' && 'Edit Profile'}
-                {activeModal === 'vehicles' && 'My Vehicles'}
-                {activeModal === 'notifications' && 'Notifications'}
-                {activeModal === 'payments' && 'Payment Methods'}
-                {activeModal === 'places' && 'Saved Places'}
+      <ScrollView
+        style={styles.container}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 32) }}
+      >
+        {/* Harbor Navy Identity Banner */}
+        <View style={styles.profileHeader}>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>
+              {user?.name?.charAt(0)?.toUpperCase() || 'D'}
+            </Text>
+          </View>
+          <View style={styles.bannerTextWrap}>
+            <Text style={styles.userName} textBreakStrategy="simple">
+              {user?.name || 'Parkly Driver'}
+            </Text>
+            <Text
+              style={styles.userPhone}
+              textBreakStrategy="simple"
+              android_hyphenationFrequency="none"
+            >
+              {user?.phone || '+91 98765 43210'}
+            </Text>
+            {user?.email ? (
+              <Text
+                style={styles.userEmail}
+                textBreakStrategy="simple"
+                android_hyphenationFrequency="none"
+              >
+                {user.email}
               </Text>
-              <TouchableOpacity onPress={() => setActiveModal(null)}>
-                <Ionicons name="close" size={22} color={colors.textSecondary} />
-              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          <View style={styles.bannerBadgesRow}>
+            <View style={styles.roleBadge}>
+              <Text style={styles.roleText}>
+                {(user?.role || 'driver').toUpperCase()} {isDemoMode ? '· DEMO' : ''}
+              </Text>
             </View>
 
-            <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
-              {activeModal === 'editProfile' && (
-                <View style={{ gap: 12 }}>
-                  <Text style={styles.inputLabel}>Full Name</Text>
-                  <TextInput style={styles.input} value={editName} onChangeText={setEditName} placeholder="Full Name" placeholderTextColor={colors.textMuted} />
-                  <Text style={styles.inputLabel}>Email Address</Text>
-                  <TextInput style={styles.input} value={editEmail} onChangeText={setEditEmail} placeholder="email@example.com" placeholderTextColor={colors.textMuted} keyboardType="email-address" autoCapitalize="none" />
-                  <TouchableOpacity style={styles.modalBtn} onPress={handleSaveProfile} disabled={saving}>
-                    {saving ? <ActivityIndicator color={colors.white} /> : <Text style={styles.modalBtnText}>Save Profile</Text>}
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {activeModal === 'vehicles' && (
-                <View style={{ gap: 12 }}>
-                  {vehicles.map((v) => (
-                    <View key={v.id} style={styles.listRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.listRowTitle}>{v.licensePlate}</Text>
-                        <Text style={styles.listRowSub}>
-                          {v.vehicleType.toUpperCase()} {v.make ? `· ${v.make}` : ''}
-                        </Text>
-                      </View>
-                      <TouchableOpacity onPress={() => handleDeleteVehicle(v.id)}>
-                        <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                  {vehicles.length === 0 && <Text style={styles.emptyModalText}>No vehicles saved yet.</Text>}
-                  <Text style={styles.inputLabel}>Add Vehicle</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={newPlate}
-                    onChangeText={setNewPlate}
-                    placeholder="License Plate (TN01AB1234)"
-                    placeholderTextColor={colors.textMuted}
-                    autoCapitalize="characters"
-                  />
-                  <TextInput
-                    style={styles.input}
-                    value={newMake}
-                    onChangeText={setNewMake}
-                    placeholder="Make / Model (optional)"
-                    placeholderTextColor={colors.textMuted}
-                  />
-                  <View style={styles.chipRow}>
-                    {(['motorcycle', 'compact', 'sedan', 'suv'] as const).map((t) => (
-                      <TouchableOpacity key={t} style={[styles.chip, newType === t && styles.chipActive]} onPress={() => setNewType(t)}>
-                        <Text style={[styles.chipText, newType === t && styles.chipTextActive]}>{t}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                  <TouchableOpacity style={styles.modalBtn} onPress={handleAddVehicle} disabled={saving}>
-                    {saving ? <ActivityIndicator color={colors.white} /> : <Text style={styles.modalBtnText}>Add Vehicle</Text>}
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {activeModal === 'notifications' && (
-                <View style={{ gap: 10 }}>
-                  {notifications.length === 0 ? (
-                    <Text style={styles.emptyModalText}>You are all caught up.</Text>
-                  ) : (
-                    notifications.map((n) => (
-                      <TouchableOpacity key={n.id} style={[styles.listRow, !n.read && { borderColor: colors.primary }]} onPress={() => handleMarkNotificationRead(n.id)}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.listRowTitle}>{n.title || 'Parkly Alert'}</Text>
-                          <Text style={styles.listRowSub}>{n.message}</Text>
-                        </View>
-                        {!n.read && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary }} />}
-                      </TouchableOpacity>
-                    ))
-                  )}
-                </View>
-              )}
-
-              {activeModal === 'payments' && (
-                <View style={{ gap: 12 }}>
-                  <Text style={styles.inputLabel}>Preferred UPI ID (VPA)</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={preferredUpi}
-                    onChangeText={setPreferredUpi}
-                    placeholder="name@okicici"
-                    placeholderTextColor={colors.textMuted}
-                    autoCapitalize="none"
-                  />
-                  <TouchableOpacity style={styles.modalBtn} onPress={handleSaveUpi}>
-                    <Text style={styles.modalBtnText}>Save Payment Preference</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {activeModal === 'places' && (
-                <View style={{ gap: 12 }}>
-                  {savedPlaces.map((p) => (
-                    <View key={p.id} style={styles.listRow}>
-                      <TouchableOpacity
-                        style={{ flex: 1 }}
-                        onPress={() => {
-                          setActiveModal(null);
-                          router.push('/(tabs)/home');
-                        }}
-                      >
-                        <Text style={styles.listRowTitle}>{p.label}</Text>
-                        <Text style={styles.listRowSub}>{p.query}</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity onPress={() => handleRemovePlace(p.id)}>
-                        <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                  {savedPlaces.length === 0 && <Text style={styles.emptyModalText}>Save frequent hubs like Office or Mall.</Text>}
-                  <TextInput style={styles.input} value={placeLabel} onChangeText={setPlaceLabel} placeholder="Label (e.g. Work)" placeholderTextColor={colors.textMuted} />
-                  <TextInput style={styles.input} value={placeQuery} onChangeText={setPlaceQuery} placeholder="Area (e.g. T Nagar)" placeholderTextColor={colors.textMuted} />
-                  <TouchableOpacity style={styles.modalBtn} onPress={handleAddPlace}>
-                    <Text style={styles.modalBtnText}>Save Place</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </ScrollView>
+            <PressScale
+              style={styles.editProfileBtn}
+              contentStyle={styles.editProfileInner}
+              rippleColor={colors.rippleLight}
+              onPress={handleOpenEdit}
+            >
+              <Ionicons name="create-outline" size={14} color={colors.white} />
+              <Text style={styles.editProfileText}>Edit Profile</Text>
+            </PressScale>
           </View>
         </View>
+
+        {/* Stats */}
+        <View style={styles.statsRow}>
+          {[
+            { label: 'Bookings', value: String(bookingCount) },
+            { label: 'Vehicles', value: String(vehicles.length) },
+            { label: 'Hours', value: `${totalHours}h` },
+          ].map((stat) => (
+            <View key={stat.label} style={styles.statCard}>
+              <Text style={styles.statValue}>{stat.value}</Text>
+              <Text style={styles.statLabel}>{stat.label}</Text>
+            </View>
+          ))}
+        </View>
+
+        {/* Account Menu */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Driver Garage &amp; Preferences</Text>
+          <View style={styles.menuCard}>
+            <MenuItem
+              icon="car-outline"
+              label="My Vehicles"
+              subtitle={
+                vehicles.length > 0
+                  ? `${vehicles.length} saved · Default ${vehicles.find((v) => v.isDefault)?.licensePlate || vehicles[0]?.licensePlate}`
+                  : 'Add registration plates & vehicle class'
+              }
+              onPress={() => router.push('/profile/vehicles')}
+            />
+            <MenuItem
+              icon="shield-checkmark-outline"
+              label="Driver KYC &amp; Licence / RC"
+              subtitle={
+                driverKyc
+                  ? `${driverKyc.status === 'approved' ? 'Verified' : driverKyc.status === 'rejected' ? 'Resubmission needed' : 'Pending Team Review'} · ${driverKyc.vehiclePlate} · RC ${driverKyc.rcNumber}`
+                  : 'Upload Driving Licence, Vehicle Reg. & RC Book'
+              }
+              color={driverKyc?.status === 'approved' ? colors.success : colors.primary}
+              bgTint={driverKyc?.status === 'approved' ? colors.successLight : colors.primaryLight}
+              onPress={() => router.push('/profile/driver-kyc')}
+            />
+            <MenuItem
+              icon="location-outline"
+              label="Saved Places"
+              subtitle={`${savedPlaces.length} quick-search Chennai spots`}
+              onPress={() => router.push('/profile/saved-places')}
+            />
+            <MenuItem
+              icon="notifications-outline"
+              label="Notifications"
+              subtitle={
+                unreadCount > 0
+                  ? `${unreadCount} unread alert${unreadCount === 1 ? '' : 's'} · Gate & reminders`
+                  : 'Inbox clear · Gate alerts, reminders & push'
+              }
+              onPress={() => router.push('/profile/notifications')}
+            />
+            <MenuItem
+              icon="card-outline"
+              label="UPI &amp; Payment Methods"
+              subtitle={
+                upiMethods.find((m) => m.isDefault)?.vpa || 'Manage GPay / PhonePe UPI VPAs'
+              }
+              onPress={() => router.push('/profile/payment-methods')}
+            />
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Host &amp; Rent Out Space</Text>
+          <View style={styles.menuCard}>
+            <MenuItem
+              icon="home-outline"
+              label="Open Parkly Host App"
+              subtitle="List driveways, verify Gate PINs, Host KYC & payouts"
+              color={colors.success}
+              bgTint={colors.successLight}
+              onPress={openHostPartnerApp}
+            />
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Support</Text>
+          <View style={styles.menuCard}>
+            <MenuItem
+              icon="help-circle-outline"
+              label="Help Center"
+              color={colors.info}
+              bgTint={colors.infoLight}
+              onPress={() => router.push('/support')}
+            />
+            <MenuItem
+              icon="chatbubble-outline"
+              label="Contact Support"
+              color={colors.info}
+              bgTint={colors.infoLight}
+              onPress={() =>
+                openLink(
+                  'mailto:support@parkly.app?subject=Parkly%20Support%20Request',
+                  'Contact Support',
+                )
+              }
+            />
+            <MenuItem
+              icon="document-text-outline"
+              label="Terms &amp; DPDPA Privacy"
+              color={colors.info}
+              bgTint={colors.infoLight}
+              onPress={() => router.push('/legal')}
+            />
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Recovery &amp; Status Views</Text>
+          <View style={styles.menuCard}>
+            <MenuItem
+              icon="card-outline"
+              label="Payment Failed Notice"
+              color={colors.danger}
+              bgTint={colors.dangerLight}
+              onPress={() =>
+                router.push({
+                  pathname: '/booking/payment-failed',
+                  params: { amount: '126', spaceName: 'T Nagar Parking Complex' },
+                })
+              }
+            />
+            <MenuItem
+              icon="hourglass-outline"
+              label="Booking Hold Expired"
+              color={colors.warning}
+              bgTint={colors.warningLight}
+              onPress={() =>
+                router.push({
+                  pathname: '/booking/expired',
+                  params: { spaceName: 'Anna Nagar Multi-Level' },
+                })
+              }
+            />
+            <MenuItem
+              icon="location-outline"
+              label="GPS Permission Recovery"
+              color={colors.info}
+              bgTint={colors.infoLight}
+              onPress={() => router.push('/status/location-denied')}
+            />
+            <MenuItem
+              icon="cloud-offline-outline"
+              label="Offline Mode Notice"
+              color={colors.warning}
+              bgTint={colors.warningLight}
+              onPress={() => router.push('/status/offline')}
+            />
+            <MenuItem
+              icon="construct-outline"
+              label="Scheduled Maintenance Notice"
+              color={colors.warning}
+              bgTint={colors.warningLight}
+              onPress={() => router.push('/status/maintenance')}
+            />
+            <MenuItem
+              icon="server-outline"
+              label="Gateway Error Notice"
+              color={colors.danger}
+              bgTint={colors.dangerLight}
+              onPress={() => router.push('/status/server-error')}
+            />
+            <MenuItem
+              icon="lock-closed-outline"
+              label="Session Timed Out Notice"
+              color={colors.danger}
+              bgTint={colors.dangerLight}
+              onPress={() => router.push('/status/session-expired')}
+            />
+            <MenuItem
+              icon="alert-circle-outline"
+              label="Account Review Notice"
+              color={colors.danger}
+              bgTint={colors.dangerLight}
+              onPress={() => router.push('/status/restricted')}
+            />
+          </View>
+        </View>
+
+        <PressScale
+          style={styles.logoutButton}
+          contentStyle={styles.logoutContent}
+          onPress={handleLogout}
+        >
+          <Ionicons name="log-out-outline" size={20} color={colors.danger} />
+          <Text style={styles.logoutText}>{isDemoMode ? 'Exit Demo Mode' : 'Logout'}</Text>
+        </PressScale>
+
+        <Text style={styles.version}>Parkly v1.0.0 · ZEUS Technologies</Text>
+      </ScrollView>
+
+      {/* Edit Profile Modal */}
+      <Modal
+        visible={editModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => !savingProfile && setEditModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalBackdrop}
+        >
+          <View style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom + 20, 28) }]}>
+            <Text style={styles.modalTitle}>Update Driver Profile</Text>
+
+            <Text style={styles.inputLabel}>Full Name</Text>
+            <TextInput
+              style={styles.modalInput}
+              value={editName}
+              onChangeText={setEditName}
+              placeholder="Arjun Kumar"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="words"
+            />
+
+            <Text style={styles.inputLabel}>Email Address (optional)</Text>
+            <TextInput
+              style={styles.modalInput}
+              value={editEmail}
+              onChangeText={setEditEmail}
+              placeholder="driver@parkly.in"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+              keyboardType="email-address"
+            />
+
+            <PressScale
+              style={[styles.saveModalBtn, savingProfile && { opacity: 0.65 }]}
+              contentStyle={styles.saveModalInner}
+              rippleColor={colors.rippleLight}
+              onPress={handleSaveProfile}
+              disabled={savingProfile}
+            >
+              {savingProfile ? (
+                <ActivityIndicator color={colors.white} />
+              ) : (
+                <Text style={styles.saveModalText}>Save Changes</Text>
+              )}
+            </PressScale>
+
+            <PressScale
+              style={styles.cancelModalBtn}
+              contentStyle={styles.saveModalInner}
+              onPress={() => setEditModalVisible(false)}
+              disabled={savingProfile}
+            >
+              <Text style={styles.cancelModalText}>Cancel</Text>
+            </PressScale>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  profileHeader: {
+  demoStrip: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 32,
-    paddingHorizontal: 24,
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    backgroundColor: colors.cardElevated,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
+  demoStripText: { color: colors.navy, fontSize: 11.5, fontWeight: '700' },
+  profileHeader: {
+    alignItems: 'center',
+    paddingVertical: 28,
+    paddingHorizontal: 24,
+    backgroundColor: colors.navy,
+  },
   avatar: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: colors.primary,
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: colors.white,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 12,
   },
-  avatarText: { fontSize: 36, fontWeight: '800', color: colors.white },
-  userName: { fontSize: 22, fontWeight: '800', color: colors.text, marginBottom: 4 },
-  userPhone: { fontSize: 14, color: colors.textMuted, marginBottom: 10 },
-  roleBadge: {
-    backgroundColor: colors.primaryLight,
-    borderRadius: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: colors.primary,
+  avatarText: { fontSize: 32, fontWeight: '800', color: colors.navy },
+  bannerTextWrap: { width: '100%', alignItems: 'stretch', paddingHorizontal: 8 },
+  userName: { fontSize: 22, fontWeight: '800', color: colors.white, marginBottom: 4, width: '100%', textAlign: 'center', paddingHorizontal: 10 },
+  userPhone: { fontSize: 13.5, color: '#9FB0C7', marginBottom: 3, lineHeight: 20, width: '100%', textAlign: 'center', paddingHorizontal: 16 },
+  userEmail: { fontSize: 12.5, color: '#9FB0C7', marginBottom: 10, lineHeight: 19, width: '100%', textAlign: 'center', paddingHorizontal: 16 },
+  bannerBadgesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 8,
   },
-  roleText: { color: colors.primary, fontSize: 11, fontWeight: '700', letterSpacing: 1 },
-  editBadge: {
+  roleBadge: {
+    backgroundColor: colors.navySurface,
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: colors.navyBorder,
+  },
+  roleText: { color: colors.white, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+  editProfileBtn: {
+    backgroundColor: colors.primary,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  editProfileInner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: colors.card,
-    borderRadius: 20,
     paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: colors.border,
+    paddingVertical: 6,
   },
-  editBadgeText: { color: colors.text, fontSize: 11, fontWeight: '600' },
-  statsRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 16, gap: 8 },
+  editProfileText: { color: colors.white, fontSize: 12, fontWeight: '800' },
+  statsRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    gap: 10,
+  },
   statCard: {
     flex: 1,
-    backgroundColor: colors.card,
+    backgroundColor: colors.surface,
     borderRadius: 12,
-    paddingVertical: 12,
+    paddingVertical: 14,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: colors.border,
+    ...theme.elevation.card,
   },
-  statValue: { fontSize: 18, fontWeight: '800', color: colors.text },
-  statLabel: { fontSize: 11, color: colors.textMuted, marginTop: 2 },
+  statValue: { fontSize: 20, fontWeight: '800', color: colors.navy, fontVariant: ['tabular-nums'] },
+  statLabel: { fontSize: 11, color: colors.textMuted, fontWeight: '700', marginTop: 3, textTransform: 'uppercase' },
   section: { paddingHorizontal: 16, marginBottom: 16 },
   sectionTitle: {
     color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 1,
+    fontSize: 11.5,
+    fontWeight: '800',
+    letterSpacing: 0.9,
     marginBottom: 8,
     textTransform: 'uppercase',
   },
   menuCard: {
-    backgroundColor: colors.card,
-    borderRadius: 16,
+    backgroundColor: colors.surface,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.border,
     overflow: 'hidden',
+    ...theme.elevation.card,
+  },
+  menuItemWrap: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.cardElevated,
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    minHeight: 58,
   },
   menuIcon: {
     width: 36,
     height: 36,
-    borderRadius: 10,
+    borderRadius: 9,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 12,
   },
-  menuLabel: { color: colors.text, fontSize: 14, fontWeight: '600' },
-  menuSub: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
+  menuLabel: { color: colors.navy, fontSize: 14.5, fontWeight: '700' },
+  menuSub: { color: colors.textMuted, fontSize: 12, fontWeight: '500', marginTop: 1 },
   logoutButton: {
+    margin: 16,
+    backgroundColor: colors.dangerLight,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    overflow: 'hidden',
+  },
+  logoutContent: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    margin: 16,
-    padding: 14,
-    backgroundColor: colors.primaryLight,
+    minHeight: 50,
+  },
+  logoutText: { color: colors.danger, fontSize: 15, fontWeight: '800' },
+  version: { textAlign: 'center', color: colors.textMuted, fontSize: 12, marginBottom: 12 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(11, 22, 40, 0.56)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 20,
+    gap: 10,
+    ...theme.elevation.sheet,
+  },
+  modalTitle: { fontSize: 19, fontWeight: '800', color: colors.navy, marginBottom: 6 },
+  inputLabel: { fontSize: 12.5, fontWeight: '700', color: colors.textSecondary },
+  modalInput: {
+    backgroundColor: colors.background,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    paddingHorizontal: 14,
+    minHeight: 48,
+    color: colors.navy,
+    fontSize: 15,
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  saveModalBtn: { backgroundColor: colors.primary, borderRadius: 12, overflow: 'hidden', marginTop: 8 },
+  saveModalInner: { minHeight: 50, alignItems: 'center', justifyContent: 'center' },
+  saveModalText: { color: colors.white, fontSize: 15.5, fontWeight: '800' },
+  cancelModalBtn: {
+    backgroundColor: colors.surface,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: colors.danger,
+    borderColor: colors.borderStrong,
+    overflow: 'hidden',
   },
-  logoutText: { color: colors.danger, fontSize: 15, fontWeight: '700' },
-  version: { textAlign: 'center', color: colors.border, fontSize: 12, marginBottom: 32 },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
-  modalSheet: {
-    backgroundColor: colors.card,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  modalTitle: { fontSize: 18, fontWeight: '800', color: colors.text },
-  inputLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: '600', marginTop: 4 },
-  input: {
-    backgroundColor: colors.background,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: colors.text,
-    fontSize: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  modalBtn: { backgroundColor: colors.primary, borderRadius: 12, paddingVertical: 14, alignItems: 'center', marginTop: 6 },
-  modalBtnText: { color: colors.white, fontSize: 15, fontWeight: '700' },
-  listRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: colors.background,
-    borderRadius: 10,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  listRowTitle: { color: colors.text, fontSize: 14, fontWeight: '700' },
-  listRowSub: { color: colors.textSecondary, fontSize: 12, marginTop: 2 },
-  emptyModalText: { color: colors.textMuted, fontSize: 13, textAlign: 'center', paddingVertical: 12 },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border },
-  chipActive: { backgroundColor: colors.primaryLight, borderColor: colors.primary },
-  chipText: { color: colors.textMuted, fontSize: 12, fontWeight: '600', textTransform: 'capitalize' },
-  chipTextActive: { color: colors.primary },
+  cancelModalText: { color: colors.navy, fontSize: 14.5, fontWeight: '700' },
 });

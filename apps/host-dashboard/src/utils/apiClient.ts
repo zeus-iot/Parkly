@@ -1,14 +1,37 @@
 // ============================================================
 // Host Dashboard — Unified API Client
+// Strict real API by default; Demo Mode is strictly opt-in.
 // ============================================================
 
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { hostMockAdapter } from './mockAdapter';
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000/api/v1';
+const DEMO_STORAGE_KEY = 'parkly_host_demo_mode';
 
-export const USE_MOCK_DATA = import.meta.env.VITE_LIVE_API !== 'true';
-export const IS_DEMO_MODE = USE_MOCK_DATA;
+export function isDemoModeEnabled(): boolean {
+  if (import.meta.env.VITE_DEMO_MODE === 'true') return true;
+  try {
+    return localStorage.getItem(DEMO_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export let USE_MOCK_DATA = isDemoModeEnabled();
+export let IS_DEMO_MODE = USE_MOCK_DATA;
+
+export function setDemoModeEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(DEMO_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+  USE_MOCK_DATA = enabled;
+  IS_DEMO_MODE = enabled;
+}
+
+const defaultAdapter = axios.defaults.adapter;
 
 export const apiClient: AxiosInstance = axios.create({
   baseURL: BASE_URL,
@@ -16,7 +39,13 @@ export const apiClient: AxiosInstance = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  ...(USE_MOCK_DATA ? { adapter: hostMockAdapter } : {}),
+  adapter: (config) => {
+    if (isDemoModeEnabled()) {
+      return hostMockAdapter(config);
+    }
+    const resolved = axios.getAdapter(defaultAdapter);
+    return resolved(config);
+  },
 });
 
 interface RetryConfig extends InternalAxiosRequestConfig {
@@ -38,7 +67,7 @@ apiClient.interceptors.response.use(
     if (error.response?.status === 401 && original && !original._retry) {
       original._retry = true;
       const refreshToken = localStorage.getItem('refreshToken');
-      if (refreshToken) {
+      if (refreshToken && !isDemoModeEnabled()) {
         try {
           const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken });
           const tokens = data?.data?.tokens;
@@ -67,12 +96,16 @@ apiClient.interceptors.response.use(
 );
 
 export function initializeApiClient(): AxiosInstance {
+  USE_MOCK_DATA = isDemoModeEnabled();
+  IS_DEMO_MODE = USE_MOCK_DATA;
   return apiClient;
 }
 
 export interface ListingPayload {
   name: string;
   description?: string;
+  spaceType?: 'commercial' | 'private_house' | 'apartment_bay' | 'gated_compound';
+  entryInstructions?: string;
   latitude: number;
   longitude: number;
   address: string;
@@ -84,10 +117,13 @@ export interface ListingPayload {
   hourlyRate: number;
   evCharging?: boolean;
   covered?: boolean;
+  photoUrls?: string[];
+  ownershipProofUrl?: string;
 }
 
 export const commonApi = {
   requestOtp: (phone: string) => apiClient.post('/auth/otp/request', { phone }),
+  loginOtp: (phone: string) => apiClient.post('/auth/otp/request', { phone }),
   verifyOtp: (phone: string, otp: string, name?: string) =>
     apiClient.post('/auth/otp/verify', { phone, otp, name }),
   logout: () => apiClient.post('/auth/logout').catch(() => undefined),
@@ -112,6 +148,15 @@ export const hostApi = {
 
   // Host Bookings & Live Occupancy
   getBookings: (status?: string) => apiClient.get('/host/bookings', { params: { status } }),
+  verifyGatePass: (payload: {
+    qrToken?: string;
+    bookingId?: string;
+    gateCode?: string;
+    action?: 'verify' | 'check_in' | 'check_out';
+  }) => apiClient.post('/bookings/verify-pass', payload),
+  checkInBooking: (bookingId: string, gateCode?: string) =>
+    apiClient.post(`/bookings/${bookingId}/check-in`, gateCode ? { gateCode } : {}),
+  checkOutBooking: (bookingId: string) => apiClient.post(`/bookings/${bookingId}/check-out`, {}),
   getOccupancy: (spaceId: string) => apiClient.get(`/occupancy/current/${spaceId}`),
 
   // Host Revenue & Payouts

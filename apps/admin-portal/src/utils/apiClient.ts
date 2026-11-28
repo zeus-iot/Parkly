@@ -1,14 +1,37 @@
 // ============================================================
 // Admin Portal — Unified API Client
+// Strict real API by default; Demo Mode is strictly opt-in.
 // ============================================================
 
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { adminMockAdapter } from './mockAdapter';
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000/api/v1';
+const DEMO_STORAGE_KEY = 'parkly_admin_demo_mode';
 
-export const USE_MOCK_DATA = import.meta.env.VITE_LIVE_API !== 'true';
-export const IS_DEMO_MODE = USE_MOCK_DATA;
+export function isDemoModeEnabled(): boolean {
+  if (import.meta.env.VITE_DEMO_MODE === 'true') return true;
+  try {
+    return localStorage.getItem(DEMO_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export let USE_MOCK_DATA = isDemoModeEnabled();
+export let IS_DEMO_MODE = USE_MOCK_DATA;
+
+export function setDemoModeEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(DEMO_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+  USE_MOCK_DATA = enabled;
+  IS_DEMO_MODE = enabled;
+}
+
+const defaultAdapter = axios.defaults.adapter;
 
 export const apiClient: AxiosInstance = axios.create({
   baseURL: BASE_URL,
@@ -16,7 +39,13 @@ export const apiClient: AxiosInstance = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  ...(USE_MOCK_DATA ? { adapter: adminMockAdapter } : {}),
+  adapter: (config) => {
+    if (isDemoModeEnabled()) {
+      return adminMockAdapter(config);
+    }
+    const resolved = axios.getAdapter(defaultAdapter);
+    return resolved(config);
+  },
 });
 
 interface RetryConfig extends InternalAxiosRequestConfig {
@@ -38,7 +67,7 @@ apiClient.interceptors.response.use(
     if (error.response?.status === 401 && original && !original._retry) {
       original._retry = true;
       const refreshToken = localStorage.getItem('refreshToken');
-      if (refreshToken) {
+      if (refreshToken && !isDemoModeEnabled()) {
         try {
           const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken });
           const tokens = data?.data?.tokens;
@@ -67,11 +96,14 @@ apiClient.interceptors.response.use(
 );
 
 export function initializeApiClient(): AxiosInstance {
+  USE_MOCK_DATA = isDemoModeEnabled();
+  IS_DEMO_MODE = USE_MOCK_DATA;
   return apiClient;
 }
 
 export const commonApi = {
   requestOtp: (phone: string) => apiClient.post('/auth/otp/request', { phone }),
+  loginOtp: (phone: string) => apiClient.post('/auth/otp/request', { phone }),
   verifyOtp: (phone: string, otp: string, name?: string) =>
     apiClient.post('/auth/otp/verify', { phone, otp, name }),
   logout: () => apiClient.post('/auth/logout').catch(() => undefined),
@@ -102,16 +134,24 @@ export const adminApi = {
   getBookings: (params?: { page?: number; pageSize?: number; status?: string; search?: string }) =>
     apiClient.get('/admin/bookings', { params }),
 
-  // Verifications
+  // Verifications (Spaces & Plot Locations, Driver KYC, Host KYC)
   getVerifications: () => apiClient.get('/admin/verifications'),
-  approveVerification: (spaceId: string) =>
-    apiClient.post(`/admin/verifications/${spaceId}/approve`),
+  approveVerification: (spaceId: string, notes?: string) =>
+    apiClient.post(`/admin/verifications/${spaceId}/approve`, { notes }),
   rejectVerification: (spaceId: string, reason?: string) =>
     apiClient.post(`/admin/verifications/${spaceId}/reject`, { reason }),
+  approveDriverKyc: (kycId: string, notes?: string) =>
+    apiClient.post(`/admin/verifications/drivers/${kycId}/approve`, { notes }),
+  rejectDriverKyc: (kycId: string, reason?: string) =>
+    apiClient.post(`/admin/verifications/drivers/${kycId}/reject`, { reason }),
+  approveHostKyc: (hostId: string, notes?: string) =>
+    apiClient.post(`/admin/verifications/hosts/${hostId}/approve`, { notes }),
+  rejectHostKyc: (hostId: string, reason?: string) =>
+    apiClient.post(`/admin/verifications/hosts/${hostId}/reject`, { reason }),
 
   // Autonomous Dispute Mediation (DisputeMediationAgent)
   getDisputes: (status?: string) => apiClient.get('/admin/disputes', { params: { status } }),
-  mediateDispute: (disputeId: string, data: { bookingId: string; incidentType: string; evidence?: any }) =>
+  mediateDispute: (disputeId: string, data: { bookingId: string; incidentType: string; evidence?: unknown }) =>
     apiClient.post(`/admin/disputes/${disputeId}/mediate`, data),
 
   // City-Scale Mobility & Carbon Analytics (CityAnalyticsAgent)

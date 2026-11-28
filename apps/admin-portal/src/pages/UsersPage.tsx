@@ -1,19 +1,27 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { adminApi } from '../utils/apiClient';
 import { useUsers, AdminUser } from '../hooks/useAdminData';
 import Breadcrumbs from '../components/Breadcrumbs';
+import Modal from '../components/Modal';
 import { useDocumentTitle } from '../utils/useDocumentTitle';
+import { CloseIcon } from '../components/Icons';
 
 export default function UsersPage() {
   useDocumentTitle('Platform Users & Roles');
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('All Roles');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
   const [roleModalUser, setRoleModalUser] = useState<AdminUser | null>(null);
   const [selectedRole, setSelectedRole] = useState<'driver' | 'host' | 'admin'>('driver');
 
-  const { users, loading: usersLoading, error: loadError, refetch } = useUsers(
+  const [suspendModalUser, setSuspendModalUser] = useState<AdminUser | null>(null);
+  const [suspendReason, setSuspendReason] = useState('');
+
+  const [anonymizeModalUser, setAnonymizeModalUser] = useState<AdminUser | null>(null);
+
+  const { users, loading: usersLoading, error: usersError, refetch } = useUsers(
     roleFilter === 'All Roles' ? undefined : roleFilter.toLowerCase(),
   );
 
@@ -26,48 +34,76 @@ export default function UsersPage() {
     );
   });
 
-  const handleToggleSuspend = async (user: AdminUser) => {
-    setError('');
+  const confirmSuspend = async () => {
+    if (!suspendModalUser) return;
     setLoading(true);
+    setBanner(null);
     try {
-      if (user.isActive) {
-        const reason = prompt(`Reason for suspending user ${user.name || user.phone}:`) || 'Policy violation';
-        await adminApi.suspendUser(user.id, reason);
+      if (suspendModalUser.isActive) {
+        await adminApi.suspendUser(suspendModalUser.id, suspendReason.trim() || 'Policy violation');
+        setBanner({ type: 'success', text: `User ${suspendModalUser.name || suspendModalUser.phone} suspended.` });
       } else {
-        await adminApi.unsuspendUser(user.id);
+        await adminApi.unsuspendUser(suspendModalUser.id);
+        setBanner({ type: 'success', text: `User ${suspendModalUser.name || suspendModalUser.phone} unsuspended.` });
       }
-      await refetch();
+      setSuspendModalUser(null);
+      setSuspendReason('');
+      refetch();
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || err.message || 'Status update failed');
+      setBanner({
+        type: 'error',
+        text: err.response?.data?.error?.message || err.message || 'Error updating user status',
+      });
+      setSuspendModalUser(null);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSaveRole = async () => {
-    if (!roleModalUser) return;
-    setError('');
+  const confirmRoleChange = async () => {
+    if (!roleModalUser || selectedRole === roleModalUser.role) {
+      setRoleModalUser(null);
+      return;
+    }
     setLoading(true);
+    setBanner(null);
     try {
       await adminApi.updateUserRole(roleModalUser.id, selectedRole);
+      setBanner({
+        type: 'success',
+        text: `Role updated to ${selectedRole.toUpperCase()} for ${roleModalUser.name || roleModalUser.phone}.`,
+      });
       setRoleModalUser(null);
-      await refetch();
+      refetch();
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || err.message || 'Role update failed');
+      setBanner({
+        type: 'error',
+        text: err.response?.data?.error?.message || err.message || 'Error updating role',
+      });
+      setRoleModalUser(null);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleAnonymize = async (user: AdminUser) => {
-    if (!confirm(`DPDPA Anonymization for ${user.name || user.phone}? This irreversibly scrubs personal PII.`)) return;
-    setError('');
+  const confirmAnonymize = async () => {
+    if (!anonymizeModalUser) return;
     setLoading(true);
+    setBanner(null);
     try {
-      await adminApi.anonymizeUser(user.id);
-      await refetch();
+      await adminApi.anonymizeUser(anonymizeModalUser.id);
+      setBanner({
+        type: 'success',
+        text: `Account anonymized under DPDPA compliance for ${anonymizeModalUser.phone}.`,
+      });
+      setAnonymizeModalUser(null);
+      refetch();
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || err.message || 'Anonymization failed');
+      setBanner({
+        type: 'error',
+        text: err.response?.data?.error?.message || err.message || 'Failed to anonymize user',
+      });
+      setAnonymizeModalUser(null);
     } finally {
       setLoading(false);
     }
@@ -78,20 +114,24 @@ export default function UsersPage() {
       <Breadcrumbs items={[{ label: 'Users' }]} />
       <div className="page-header">
         <div>
-          <h1 className="page-title">Platform Users &amp; Role Management</h1>
-          <p className="page-subtitle">Governance over drivers, hosts, and platform administrators (with DPDPA compliance).</p>
+          <h1 className="page-title">Platform Users &amp; Roles</h1>
+          <p className="page-subtitle">
+            Manage drivers, hosts, platform administrators, and DPDPA anonymization compliance.
+          </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input
             className="form-input"
-            placeholder="Search by name/phone..."
-            style={{ width: 220 }}
+            placeholder="Search by name, phone, email..."
+            aria-label="Search users"
+            style={{ width: 230 }}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
           <select
             className="form-select"
-            style={{ width: 140 }}
+            aria-label="Filter by role"
+            style={{ width: 150 }}
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value)}
           >
@@ -103,14 +143,32 @@ export default function UsersPage() {
         </div>
       </div>
 
-      {(error || loadError) && <div className="alert-error">{error || loadError}</div>}
+      {usersError && (
+        <div className="status-banner status-banner--error" style={{ marginBottom: 16 }}>
+          <span>{usersError}</span>
+        </div>
+      )}
+
+      {banner && (
+        <div className={`status-banner status-banner--${banner.type}`} role="status">
+          <span>{banner.text}</span>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            aria-label="Dismiss notification"
+            onClick={() => setBanner(null)}
+          >
+            <CloseIcon size={14} />
+          </button>
+        </div>
+      )}
 
       <div className="card">
         <div className="table-wrap">
           {usersLoading ? (
             <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>Loading users...</div>
           ) : filteredUsers.length === 0 ? (
-            <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>No users found.</div>
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>No users match your filter.</div>
           ) : (
             <table>
               <thead>
@@ -127,10 +185,12 @@ export default function UsersPage() {
               <tbody>
                 {filteredUsers.map((u) => (
                   <tr key={u.id}>
-                    <td style={{ color: 'var(--accent)', fontWeight: 600 }}>#{u.id.slice(0, 8)}</td>
+                    <td className="mono-num" style={{ color: 'var(--text-primary)', fontWeight: 700 }}>
+                      #{u.id.slice(0, 8)}
+                    </td>
                     <td>
-                      <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{u.name || 'Unregistered'}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{u.phone}</div>
+                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{u.name || 'Unregistered'}</div>
+                      <div className="mono-num" style={{ fontSize: 12, color: 'var(--text-muted)' }}>{u.phone}</div>
                     </td>
                     <td style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{u.email || '—'}</td>
                     <td>
@@ -143,12 +203,12 @@ export default function UsersPage() {
                         {u.isAnonymized ? 'Anonymized' : u.isActive ? 'Active' : 'Suspended'}
                       </span>
                     </td>
-                    <td style={{ fontSize: 12 }}>{new Date(u.createdAt).toLocaleDateString()}</td>
+                    <td className="mono-num" style={{ fontSize: 12 }}>{new Date(u.createdAt).toLocaleDateString('en-IN')}</td>
                     <td>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         <button
-                          className="btn btn-secondary"
-                          style={{ padding: '4px 8px', fontSize: 11 }}
+                          type="button"
+                          className="btn btn-outline btn-sm"
                           onClick={() => {
                             setRoleModalUser(u);
                             setSelectedRole((u.role as 'driver' | 'host' | 'admin') || 'driver');
@@ -158,18 +218,21 @@ export default function UsersPage() {
                           Role
                         </button>
                         <button
-                          className="btn btn-outline"
-                          style={{ padding: '4px 8px', fontSize: 11 }}
-                          onClick={() => handleToggleSuspend(u)}
+                          type="button"
+                          className={u.isActive ? 'btn btn-danger-outline btn-sm' : 'btn btn-success btn-sm'}
+                          onClick={() => {
+                            setSuspendModalUser(u);
+                            setSuspendReason('');
+                          }}
                           disabled={loading || Boolean(u.isAnonymized)}
                         >
                           {u.isActive ? 'Suspend' : 'Unsuspend'}
                         </button>
                         {!u.isAnonymized && (
                           <button
-                            className="btn btn-danger"
-                            style={{ padding: '4px 8px', fontSize: 11 }}
-                            onClick={() => handleAnonymize(u)}
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => setAnonymizeModalUser(u)}
                             disabled={loading}
                           >
                             Anonymize
@@ -185,32 +248,120 @@ export default function UsersPage() {
         </div>
       </div>
 
-      {roleModalUser && (
-        <div className="modal-backdrop">
-          <div className="modal" style={{ maxWidth: 420 }}>
-            <div className="modal-header">
-              <h2 className="modal-title">Change User Role</h2>
-              <button className="btn btn-secondary" style={{ padding: '4px 10px' }} onClick={() => setRoleModalUser(null)}>✕</button>
-            </div>
-            <div className="modal-body">
-              <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 12 }}>
-                Select role for <strong>{roleModalUser.name || roleModalUser.phone}</strong>:
-              </p>
-              <select className="form-select" style={{ width: '100%' }} value={selectedRole} onChange={(e) => setSelectedRole(e.target.value as any)}>
+      {/* Role Modal */}
+      <Modal
+        open={Boolean(roleModalUser)}
+        onClose={() => setRoleModalUser(null)}
+        titleId="role-modal-title"
+        maxWidth={420}
+        title="Change User Role"
+        footer={
+          <>
+            <button type="button" className="btn btn-outline" onClick={() => setRoleModalUser(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={confirmRoleChange} disabled={loading}>
+              {loading ? 'Updating...' : 'Save Role'}
+            </button>
+          </>
+        }
+      >
+        {roleModalUser && (
+          <>
+            <p style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
+              Select the access role for <strong>{roleModalUser.name || roleModalUser.phone}</strong>:
+            </p>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label" htmlFor="role-select">Role</label>
+              <select
+                id="role-select"
+                className="form-select"
+                style={{ width: '100%' }}
+                value={selectedRole}
+                onChange={(e) => setSelectedRole(e.target.value as 'driver' | 'host' | 'admin')}
+              >
                 <option value="driver">Driver</option>
                 <option value="host">Host</option>
                 <option value="admin">Admin</option>
               </select>
             </div>
-            <div className="modal-footer">
-              <button className="btn btn-secondary" onClick={() => setRoleModalUser(null)}>Cancel</button>
-              <button className="btn btn-primary" onClick={handleSaveRole} disabled={loading}>
-                {loading ? 'Updating...' : 'Save Role'}
+          </>
+        )}
+      </Modal>
+
+      {/* Suspend / Unsuspend Modal */}
+      <Modal
+        open={Boolean(suspendModalUser)}
+        onClose={() => setSuspendModalUser(null)}
+        titleId="suspend-modal-title"
+        maxWidth={420}
+        title={suspendModalUser?.isActive ? 'Suspend Account' : 'Unsuspend Account'}
+        footer={
+          suspendModalUser && (
+            <>
+              <button type="button" className="btn btn-outline" onClick={() => setSuspendModalUser(null)}>
+                Cancel
               </button>
-            </div>
-          </div>
-        </div>
-      )}
+              <button
+                type="button"
+                className={suspendModalUser.isActive ? 'btn btn-primary' : 'btn btn-success'}
+                onClick={confirmSuspend}
+                disabled={loading}
+              >
+                {loading ? 'Processing...' : suspendModalUser.isActive ? 'Confirm Suspend' : 'Restore Access'}
+              </button>
+            </>
+          )
+        }
+      >
+        {suspendModalUser && (
+          <>
+            <p style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
+              {suspendModalUser.isActive
+                ? `Provide an audit reason for suspending ${suspendModalUser.name || suspendModalUser.phone}.`
+                : `Restore platform access for ${suspendModalUser.name || suspendModalUser.phone}?`}
+            </p>
+            {suspendModalUser.isActive && (
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" htmlFor="suspend-reason">Suspension Reason</label>
+                <input
+                  id="suspend-reason"
+                  className="form-input"
+                  placeholder="e.g., Fraudulent bookings / Policy breach"
+                  value={suspendReason}
+                  onChange={(e) => setSuspendReason(e.target.value)}
+                />
+              </div>
+            )}
+          </>
+        )}
+      </Modal>
+
+      {/* DPDPA Anonymize Modal */}
+      <Modal
+        open={Boolean(anonymizeModalUser)}
+        onClose={() => setAnonymizeModalUser(null)}
+        titleId="anonymize-modal-title"
+        maxWidth={440}
+        title="DPDPA User Anonymization"
+        footer={
+          <>
+            <button type="button" className="btn btn-outline" onClick={() => setAnonymizeModalUser(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-danger" onClick={confirmAnonymize} disabled={loading}>
+              {loading ? 'Anonymizing...' : 'Permanently Anonymize'}
+            </button>
+          </>
+        }
+      >
+        {anonymizeModalUser && (
+          <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+            Irreversibly scrub personal identifiers (phone, email, license plates) for{' '}
+            <strong>{anonymizeModalUser.name || anonymizeModalUser.phone}</strong> while preserving statutory booking ledger integrity?
+          </p>
+        )}
+      </Modal>
     </div>
   );
 }
