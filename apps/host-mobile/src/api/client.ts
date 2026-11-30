@@ -9,6 +9,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
+import { clearRestoreCredentialState } from '../services/restoreCredentials';
 
 export const HOST_ACCESS_TOKEN_KEY = 'host_access_token';
 export const HOST_REFRESH_TOKEN_KEY = 'host_refresh_token';
@@ -97,13 +98,14 @@ api.interceptors.response.use(
       !original.url?.includes('/auth/refresh')
     ) {
       original._retry = true;
+      let newAccessToken: string | undefined;
       try {
         const refreshToken = await tokenStorage.get(HOST_REFRESH_TOKEN_KEY);
         if (!refreshToken) {
           throw new Error('No host refresh token available');
         }
         const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken });
-        const newAccessToken = data?.data?.tokens?.accessToken;
+        newAccessToken = data?.data?.tokens?.accessToken;
         const newRefreshToken = data?.data?.tokens?.refreshToken;
         if (!newAccessToken) {
           throw new Error('Invalid refresh response');
@@ -112,12 +114,26 @@ api.interceptors.response.use(
         if (newRefreshToken) {
           await tokenStorage.set(HOST_REFRESH_TOKEN_KEY, newRefreshToken);
         }
-        original.headers['Authorization'] = `Bearer ${newAccessToken}`;
-        return api(original);
       } catch {
-        await tokenStorage.remove(HOST_ACCESS_TOKEN_KEY);
-        await tokenStorage.remove(HOST_REFRESH_TOKEN_KEY);
+        await Promise.all([
+          tokenStorage.remove(HOST_ACCESS_TOKEN_KEY),
+          tokenStorage.remove(HOST_REFRESH_TOKEN_KEY),
+          clearRestoreCredentialState().catch(() => false),
+        ]);
+        return Promise.reject(error);
       }
+      original.headers = original.headers ?? {};
+      original.headers['Authorization'] = `Bearer ${newAccessToken}`;
+      return api(original);
+    } else if (
+      error.response?.status === 401 &&
+      (original?._retry || original?.url?.includes('/auth/refresh'))
+    ) {
+      await Promise.all([
+        tokenStorage.remove(HOST_ACCESS_TOKEN_KEY),
+        tokenStorage.remove(HOST_REFRESH_TOKEN_KEY),
+        clearRestoreCredentialState().catch(() => false),
+      ]);
     }
     return Promise.reject(error);
   },
@@ -185,12 +201,13 @@ export interface HostKycPayload {
 }
 
 export const authApi = {
-  requestOtp: (phone: string) => api.post('/auth/otp/request', { phone }),
+  requestOtp: (phone: string) => api.post('/auth/otp/request', { phone }, { timeout: 4500 }),
   verifyOtp: (phone: string, otp: string, name?: string) =>
-    api.post('/auth/otp/verify', { phone, otp, name }),
-  getMe: () => api.get('/auth/me', { timeout: 4000 }),
+    api.post('/auth/otp/verify', { phone, otp, name }, { timeout: 5000 }),
+  getMe: () => api.get('/auth/me', { timeout: 2500 }),
   updateMe: (payload: { name?: string; email?: string | null }) =>
     api.patch('/auth/me', payload),
+  deleteMe: () => api.delete('/auth/me'),
   refresh: (refreshToken: string) => api.post('/auth/refresh', { refreshToken }),
   becomeHost: (payload?: { businessName?: string; bankAccount?: string; ifscCode?: string }) =>
     api.post('/auth/become-host', payload || {}),

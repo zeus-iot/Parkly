@@ -247,6 +247,14 @@ export default function HostAccountScreen() {
               bgTint={colors.infoLight}
               onPress={() => router.push('/legal')}
             />
+            <MenuItem
+              icon="trash-outline"
+              label="Delete Host Account"
+              subtitle="DPDPA erasure · Deactivate spaces & anonymize PII"
+              color={colors.danger}
+              bgTint={colors.dangerLight}
+              onPress={() => router.push('/delete-account')}
+            />
           </View>
         </View>
 
@@ -288,11 +296,13 @@ export default function HostAccountScreen() {
       <Modal
         visible={editModalVisible}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="slide"
         onRequestClose={() => !savingProfile && setEditModalVisible(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
           style={styles.modalBackdrop}
         >
           <View style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom + 20, 28) }]}>

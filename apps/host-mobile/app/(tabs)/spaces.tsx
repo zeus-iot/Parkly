@@ -285,11 +285,13 @@ export default function HostSpacesTabScreen() {
       <Modal
         visible={Boolean(editing)}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="slide"
         onRequestClose={() => !saving && setEditing(null)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
           style={styles.modalBackdrop}
         >
           <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 20, 28) }]}>

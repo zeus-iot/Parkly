@@ -26,6 +26,8 @@ export interface CacheEnvelope<T> {
   data: T;
 }
 
+export const MAX_CACHE_ENTRY_CHARS = 512 * 1024;
+
 export async function cacheSet<T>(key: string, data: T, ttlMs?: number): Promise<void> {
   try {
     const envelope: CacheEnvelope<T> = {
@@ -33,7 +35,12 @@ export async function cacheSet<T>(key: string, data: T, ttlMs?: number): Promise
       ttlMs,
       data,
     };
-    await AsyncStorage.setItem(key, JSON.stringify(envelope));
+    const serialized = JSON.stringify(envelope);
+    if (serialized.length > MAX_CACHE_ENTRY_CHARS) {
+      console.warn(`[HostCache] Skipping oversized cache write for "${key}" (${serialized.length} chars)`);
+      return;
+    }
+    await AsyncStorage.setItem(key, serialized);
   } catch (err) {
     console.warn(`[HostCache] Error setting key "${key}":`, err);
   }
@@ -44,7 +51,23 @@ export async function cacheGet<T>(key: string): Promise<T | null> {
     const raw = await AsyncStorage.getItem(key);
     if (!raw) return null;
 
-    const envelope: CacheEnvelope<T> = JSON.parse(raw);
+    if (raw.length > MAX_CACHE_ENTRY_CHARS) {
+      console.warn(`[HostCache] Evicting oversized key "${key}" (${raw.length} chars)`);
+      await AsyncStorage.removeItem(key);
+      return null;
+    }
+
+    let envelope: CacheEnvelope<T> | null = null;
+    try {
+      envelope = JSON.parse(raw) as CacheEnvelope<T> | null;
+    } catch {
+      await AsyncStorage.removeItem(key);
+      return null;
+    }
+    if (!envelope || typeof envelope !== 'object' || !('data' in envelope)) {
+      await AsyncStorage.removeItem(key);
+      return null;
+    }
     if (envelope.ttlMs && Date.now() - envelope.timestamp > envelope.ttlMs) {
       await AsyncStorage.removeItem(key);
       return null;
@@ -67,7 +90,11 @@ export async function cacheRemove(key: string): Promise<void> {
 export async function cacheClearHostData(): Promise<void> {
   try {
     const keys = Object.values(CACHE_KEYS);
-    await AsyncStorage.multiRemove(keys);
+    if (typeof AsyncStorage.multiRemove === 'function') {
+      await AsyncStorage.multiRemove(keys);
+    } else {
+      await Promise.all(keys.map((k) => AsyncStorage.removeItem(k)));
+    }
   } catch (err) {
     console.warn('[HostCache] Error clearing Parkly Host cache keys:', err);
   }

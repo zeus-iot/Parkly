@@ -1,4 +1,4 @@
-import { Alert, Platform } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 
 export interface PickedDocumentAsset {
   id: string;
@@ -25,8 +25,28 @@ function makeAsset(
   };
 }
 
+function showPermissionDeniedAlert(
+  title: string,
+  message: string,
+  canAskAgain?: boolean,
+): void {
+  if (canAskAgain === false) {
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Open Settings',
+        onPress: () => {
+          Linking.openSettings().catch(() => {});
+        },
+      },
+    ]);
+    return;
+  }
+  Alert.alert(title, message);
+}
+
 /**
- * Safely opens native camera or photo gallery via expo-image-picker when available,
+ * Safely opens native camera or system Photo Picker via expo-image-picker when available,
  * with a clean simulated scan option when running in Demo Mode or without permissions.
  */
 export async function pickDocumentPhoto(
@@ -56,11 +76,19 @@ export async function pickDocumentPhoto(
 
   try {
     if (mode === 'camera') {
-      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      const existing =
+        typeof ImagePicker.getCameraPermissionsAsync === 'function'
+          ? await ImagePicker.getCameraPermissionsAsync()
+          : null;
+      let perm = existing;
+      if (!perm?.granted && perm?.canAskAgain !== false) {
+        perm = await ImagePicker.requestCameraPermissionsAsync();
+      }
       if (!perm?.granted) {
-        Alert.alert(
+        showPermissionDeniedAlert(
           'Camera Permission Needed',
           'Grant camera access in Settings or use Gallery / Sample Scan to attach this document.',
+          perm?.canAskAgain,
         );
         return null;
       }
@@ -75,14 +103,26 @@ export async function pickDocumentPhoto(
       return makeAsset(asset.uri, name, label, 'camera');
     }
 
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm?.granted) {
-      Alert.alert(
-        'Photo Access Needed',
-        'Allow photo library access to upload KYC documents and parking plot images.',
-      );
-      return null;
+    // Android 13+ Photo Picker operates with zero broad gallery/storage permissions.
+    if (Platform.OS !== 'android') {
+      const existing =
+        typeof ImagePicker.getMediaLibraryPermissionsAsync === 'function'
+          ? await ImagePicker.getMediaLibraryPermissionsAsync()
+          : null;
+      let perm = existing;
+      if (!perm?.granted && perm?.canAskAgain !== false) {
+        perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      }
+      if (!perm?.granted) {
+        showPermissionDeniedAlert(
+          'Photo Access Needed',
+          'Allow photo library access to upload KYC documents and parking plot images.',
+          perm?.canAskAgain,
+        );
+        return null;
+      }
     }
+
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: false,

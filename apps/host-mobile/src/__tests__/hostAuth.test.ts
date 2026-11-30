@@ -32,6 +32,10 @@ jest.mock('../services/notifications', () => ({
   })),
 }));
 
+jest.mock('../services/restoreCredentials', () => ({
+  clearRestoreCredentialState: jest.fn(async () => true),
+}));
+
 jest.mock('../api/client', () => {
   const realTokenStorage = {
     get: jest.fn(async (key: string) => mockSecureMemory.get(key) ?? null),
@@ -51,6 +55,7 @@ jest.mock('../api/client', () => {
       verifyOtp: jest.fn(),
       getMe: jest.fn(),
       updateMe: jest.fn(),
+      deleteMe: jest.fn(),
       becomeHost: jest.fn(),
     },
   };
@@ -64,6 +69,7 @@ import {
 } from '../api/client';
 import { useHostAuthStore } from '../store/hostAuth.store';
 import { DEMO_HOST_USER } from '../data/hostDemoFixtures';
+import { clearRestoreCredentialState } from '../services/restoreCredentials';
 
 describe('useHostAuthStore — host login, role upgrade & token isolation', () => {
   beforeEach(() => {
@@ -171,8 +177,29 @@ describe('useHostAuthStore — host login, role upgrade & token isolation', () =
 
     expect(mockSecureMemory.has(HOST_ACCESS_TOKEN_KEY)).toBe(false);
     expect(mockMemoryStorage.size).toBe(0);
+    expect(clearRestoreCredentialState).toHaveBeenCalled();
     expect(useHostAuthStore.getState().isAuthenticated).toBe(false);
     expect(useHostAuthStore.getState().isDemoMode).toBe(false);
+  });
+
+  it('calls authApi.deleteMe and clears host tokens, cache, and restore credentials on deleteAccount', async () => {
+    mockSecureMemory.set(HOST_ACCESS_TOKEN_KEY, 'host-live-jwt');
+    mockMemoryStorage.set('@parkly_host_cache/spaces', '{"data":[]}');
+    (authApi.deleteMe as jest.Mock).mockResolvedValueOnce({ data: { success: true } });
+    useHostAuthStore.setState({
+      user: { id: 'h1', name: 'Karthik', phone: '+919840123456', role: 'host' },
+      isAuthenticated: true,
+      isDemoMode: false,
+    });
+
+    await useHostAuthStore.getState().deleteAccount();
+
+    expect(authApi.deleteMe).toHaveBeenCalledTimes(1);
+    expect(clearRestoreCredentialState).toHaveBeenCalled();
+    expect(mockSecureMemory.has(HOST_ACCESS_TOKEN_KEY)).toBe(false);
+    expect(mockMemoryStorage.size).toBe(0);
+    expect(useHostAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useHostAuthStore.getState().user).toBeNull();
   });
 
   it('hydrates cached host session immediately without blocking on /auth/me', async () => {

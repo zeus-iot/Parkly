@@ -121,6 +121,11 @@ export default function HostLoginScreen() {
               <Ionicons name="alert-circle-outline" size={18} color={colors.danger} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.errorText}>{error}</Text>
+                {lastFailure?.kind === 'offline' && (
+                  <Text style={styles.statusLink} onPress={() => void handleEnterDemoDirectly()}>
+                    Offline? Launch Host Demo Now →
+                  </Text>
+                )}
                 {lastFailure?.statusRoute && (
                   <Text
                     style={styles.statusLink}
@@ -180,18 +185,16 @@ export default function HostLoginScreen() {
             />
           </View>
 
-          {isDemoMode && (
-            <PressScale
-              onPress={handleEnterDemoDirectly}
-              style={styles.demoEnterBtn}
-              contentStyle={styles.demoEnterContent}
-              rippleColor={colors.rippleLight}
-              haptic="medium"
-            >
-              <Ionicons name="sparkles-outline" size={17} color={colors.white} />
-              <Text style={styles.demoEnterText}>Enter Host Demo as Karthik</Text>
-            </PressScale>
-          )}
+          <PressScale
+            onPress={handleEnterDemoDirectly}
+            style={styles.demoEnterBtn}
+            contentStyle={styles.demoEnterContent}
+            rippleColor={colors.rippleLight}
+            haptic="medium"
+          >
+            <Ionicons name="sparkles-outline" size={17} color={colors.white} />
+            <Text style={styles.demoEnterText}>Enter Host Demo as Karthik (Offline)</Text>
+          </PressScale>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

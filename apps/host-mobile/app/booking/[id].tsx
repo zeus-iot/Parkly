@@ -17,15 +17,22 @@ import { useHostBookingsStore, type HostBookingItem } from '../../src/store/host
 import { colors, theme } from '../../src/constants/theme';
 import { ENTER_FADE_UP, PressScale, triggerHaptic } from '../../src/components/Motion';
 import { classifyApiError } from '../../src/utils/apiErrors';
+import { isSafeResourceId, sanitizePhoneForTel, sanitizeRouteParam } from '../../src/utils/deepLink';
 
 export default function HostBookingDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const id = sanitizeRouteParam(params.id) ?? '';
   const { bookings, actionBusyId, loadBookings, checkIn, checkOut } = useHostBookingsStore();
   const [booking, setBooking] = useState<HostBookingItem | null>(null);
   const [loading, setLoading] = useState(true);
   const insets = useSafeAreaInsets();
 
   const syncBooking = useCallback(async () => {
+    if (!isSafeResourceId(id)) {
+      setBooking(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const currentAll = useHostBookingsStore.getState().allBookings;
@@ -146,11 +153,16 @@ export default function HostBookingDetailScreen() {
                 <Text style={styles.pinLabel}>4-DIGIT GATE PIN</Text>
                 <Text style={styles.pinValue}>{booking.gateCode || '—'}</Text>
               </View>
-              {booking.driverPhone ? (
+              {sanitizePhoneForTel(booking.driverPhone) ? (
                 <PressScale
                   style={styles.callBtn}
                   contentStyle={styles.callBtnInner}
-                  onPress={() => Linking.openURL(`tel:${booking.driverPhone}`).catch(() => {})}
+                  onPress={() => {
+                    const safePhone = sanitizePhoneForTel(booking.driverPhone);
+                    if (safePhone) {
+                      Linking.openURL(`tel:${safePhone}`).catch(() => {});
+                    }
+                  }}
                 >
                   <Ionicons name="call-outline" size={16} color={colors.navy} />
                   <Text style={styles.callBtnText}>Call Driver</Text>

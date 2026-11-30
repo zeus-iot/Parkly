@@ -4,6 +4,7 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -82,9 +83,29 @@ export default function CreateHostSpaceScreen() {
 
   const handlePinGps = async () => {
     try {
-      const perm = await Location.requestForegroundPermissionsAsync();
+      const existing = await Location.getForegroundPermissionsAsync();
+      let perm = existing;
+      if (perm.status !== 'granted' && existing.canAskAgain) {
+        perm = await Location.requestForegroundPermissionsAsync();
+      }
       if (perm.status !== 'granted') {
-        Alert.alert('GPS Needed', 'Allow location access to pin exact parking plot coordinates.');
+        if (!perm.canAskAgain) {
+          Alert.alert(
+            'GPS Permission Needed',
+            'Location access was permanently denied. Enable location in App Settings to pin exact parking plot coordinates.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Open Settings',
+                onPress: () => {
+                  Linking.openSettings().catch(() => {});
+                },
+              },
+            ],
+          );
+        } else {
+          Alert.alert('GPS Needed', 'Allow location access to pin exact parking plot coordinates.');
+        }
         return;
       }
       const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
@@ -189,7 +210,7 @@ export default function CreateHostSpaceScreen() {
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
           showsVerticalScrollIndicator={false}

@@ -203,11 +203,13 @@ export default function HostPayoutsScreen() {
       <Modal
         visible={sheetOpen}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="slide"
         onRequestClose={() => !requestingPayout && setSheetOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
           style={styles.modalBackdrop}
         >
           <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 20, 28) }]}>

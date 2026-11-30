@@ -14,6 +14,7 @@ import {
   DEMO_HOST_USER,
 } from '../data/hostDemoFixtures';
 import { registerForPushNotificationsAsync } from '../services/notifications';
+import { clearRestoreCredentialState } from '../services/restoreCredentials';
 
 export interface HostAuthUser {
   id: string;
@@ -42,6 +43,7 @@ export interface HostAuthState {
     ifscCode?: string;
   }) => Promise<HostAuthUser>;
   updateProfile: (payload: { name?: string; email?: string | null }) => Promise<HostAuthUser>;
+  deleteAccount: () => Promise<void>;
   logout: () => Promise<void>;
   loadUser: () => Promise<void>;
   setOfflineStatus: (offline: boolean) => void;
@@ -238,6 +240,13 @@ export const useHostAuthStore = create<HostAuthState>((set, get) => ({
     return updatedUser;
   },
 
+  deleteAccount: async () => {
+    if (!get().isDemoMode) {
+      await authApi.deleteMe();
+    }
+    await get().logout();
+  },
+
   logout: async () => {
     try {
       await tokenStorage.remove(HOST_ACCESS_TOKEN_KEY);
@@ -245,6 +254,7 @@ export const useHostAuthStore = create<HostAuthState>((set, get) => ({
     } catch {
       // Ignore cleanup errors
     }
+    await clearRestoreCredentialState().catch(() => false);
     await cacheClearHostData();
     set({
       user: null,
@@ -294,6 +304,7 @@ export const useHostAuthStore = create<HostAuthState>((set, get) => ({
           await Promise.all([
             tokenStorage.remove(HOST_ACCESS_TOKEN_KEY),
             tokenStorage.remove(HOST_REFRESH_TOKEN_KEY),
+            clearRestoreCredentialState().catch(() => false),
           ]);
           set({ user: null, isAuthenticated: false, isOffline: false, isHydrated: true });
         } else if (cachedUser) {

@@ -77,12 +77,23 @@ export default function HostLegalScreen() {
           style={styles.dpoBtn}
           contentStyle={styles.btnInner}
           rippleColor={colors.rippleLight}
+          onPress={() => router.push('/delete-account')}
+        >
+          <Ionicons name="trash-outline" size={18} color={colors.white} />
+          <Text style={styles.dpoBtnText}>Delete Host Account &amp; Data (DPDPA)</Text>
+        </PressScale>
+
+        <PressScale
+          style={styles.outlineBtn}
+          contentStyle={styles.btnInner}
           onPress={() => {
-            Linking.openURL('mailto:privacy@parkly.app?subject=Host%20DPDPA%20Request').catch(() => {});
+            Linking.openURL('https://parkly.app/delete-account').catch(() => {
+              Linking.openURL('mailto:privacy@parkly.app?subject=Host%20DPDPA%20Request').catch(() => {});
+            });
           }}
         >
-          <Ionicons name="mail-outline" size={18} color={colors.white} />
-          <Text style={styles.dpoBtnText}>Request DPDPA Data Export or Erasure</Text>
+          <Ionicons name="globe-outline" size={18} color={colors.navy} />
+          <Text style={styles.outlineBtnText}>Web Deletion Portal · parkly.app</Text>
         </PressScale>
       </ScrollView>
     </View>
@@ -136,6 +147,14 @@ const styles = StyleSheet.create({
   sectionTitle: { color: colors.navy, fontSize: 16, fontWeight: '800' },
   sectionBody: { color: colors.textSecondary, fontSize: 13.5, lineHeight: 20 },
   dpoBtn: { backgroundColor: colors.primary, borderRadius: 12, overflow: 'hidden', marginTop: 4 },
+  outlineBtn: {
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    overflow: 'hidden',
+  },
   btnInner: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16 },
   dpoBtnText: { color: colors.white, fontSize: 14.5, fontWeight: '800' },
+  outlineBtnText: { color: colors.navy, fontSize: 14, fontWeight: '700' },
 });
