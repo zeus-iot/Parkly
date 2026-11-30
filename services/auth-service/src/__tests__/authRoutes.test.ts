@@ -4,6 +4,7 @@ process.env['JWT_REFRESH_SECRET'] = 'test-jwt-refresh-secret-for-auth-service-at
 
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
+import { ValidationError } from '@parkly/shared';
 import { app } from '../index';
 import { userService, UserService } from '../services/userService';
 import { vehicleService, VehicleService } from '../services/vehicleService';
@@ -265,6 +266,131 @@ describe('Auth Service Profile & Vehicle Routes', () => {
       expect(result).toEqual({ deleted: true, id: mockVehicle.id });
       expect(txMock.vehicle.delete).not.toHaveBeenCalled();
       expect(txMock.vehicle.update).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('DELETE /auth/me (DPDPA self-service account deletion)', () => {
+    it('requires authentication', async () => {
+      const res = await request(app).delete('/auth/me');
+      expect(res.status).toBe(401);
+    });
+
+    it('deletes and anonymizes account for authenticated user', async () => {
+      const spy = jest.spyOn(userService, 'deleteAccount').mockResolvedValue({
+        deleted: true,
+        userId: testUserId,
+        isAnonymized: true,
+        anonymizedAt: '2026-11-29T10:00:00.000Z',
+      });
+
+      const res = await request(app)
+        .delete('/auth/me')
+        .set('Authorization', `Bearer ${validToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.deleted).toBe(true);
+      expect(res.body.data.isAnonymized).toBe(true);
+      expect(spy).toHaveBeenCalledWith(testUserId);
+    });
+
+    it('returns 400 when user has active bookings', async () => {
+      jest
+        .spyOn(userService, 'deleteAccount')
+        .mockRejectedValue(
+          new ValidationError(
+            'Cannot delete account while you have active or upcoming bookings. Please complete or cancel them first.',
+          ),
+        );
+
+      const res = await request(app)
+        .delete('/auth/me')
+        .set('Authorization', `Bearer ${validToken}`);
+
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
+    });
+
+    it('UserService.deleteAccount blocks deletion when active driver booking exists', async () => {
+      const prismaMock = {
+        user: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: testUserId,
+            isAnonymized: false,
+            bookings: [{ id: 'b-1', status: 'confirmed' }],
+            vehicles: [],
+            host: null,
+          }),
+        },
+      } as any;
+
+      const svc = new UserService(prismaMock);
+      await expect(svc.deleteAccount(testUserId)).rejects.toThrow(/active or upcoming bookings/i);
+    });
+
+    it('UserService.deleteAccount transactionally anonymizes user, vehicles, driverKyc, and host spaces', async () => {
+      const txMock = {
+        user: { update: jest.fn().mockResolvedValue({}) },
+        vehicle: { update: jest.fn().mockResolvedValue({}) },
+        driverKyc: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        host: { update: jest.fn().mockResolvedValue({}) },
+        parkingSpace: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) },
+      };
+      const prismaMock = {
+        user: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: testUserId,
+            isAnonymized: false,
+            bookings: [{ id: 'b-old', status: 'completed' }],
+            vehicles: [{ id: 'veh-1' }],
+            host: { id: 'host-1' },
+          }),
+        },
+        booking: {
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+        $transaction: jest.fn().mockImplementation((fn) => fn(txMock)),
+      } as any;
+
+      const svc = new UserService(prismaMock);
+      const res = await svc.deleteAccount(testUserId);
+
+      expect(res.deleted).toBe(true);
+      expect(res.isAnonymized).toBe(true);
+      expect(txMock.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: testUserId },
+          data: expect.objectContaining({
+            name: 'Anonymized User',
+            phone: `ANON_${testUserId}`,
+            email: null,
+            isActive: false,
+            isAnonymized: true,
+          }),
+        }),
+      );
+      expect(txMock.vehicle.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'veh-1' },
+          data: expect.objectContaining({ licensePlate: 'ANON_veh-1' }),
+        }),
+      );
+      expect(txMock.driverKyc.deleteMany).toHaveBeenCalledWith({ where: { userId: testUserId } });
+      expect(txMock.host.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'host-1' },
+          data: expect.objectContaining({
+            businessName: 'Anonymized Host',
+            panNumber: null,
+            bankAccountNumber: null,
+            isAnonymized: true,
+          }),
+        }),
+      );
+      expect(txMock.parkingSpace.updateMany).toHaveBeenCalledWith({
+        where: { hostId: 'host-1' },
+        data: { status: 'inactive' },
+      });
     });
   });
 });

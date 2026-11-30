@@ -12,6 +12,7 @@ import {
   generateId,
   ConflictError,
   NotFoundError,
+  ValidationError,
 } from '@parkly/shared';
 import { vehicleService, type CreateVehicleInput } from './vehicleService';
 
@@ -143,6 +144,131 @@ export class UserService {
 
   async deleteVehicle(userId: string, vehicleId: string): Promise<{ deleted: true; id: string }> {
     return vehicleService.deleteVehicle(userId, vehicleId);
+  }
+
+  /**
+   * Self-service DPDPA Right-to-Erasure account deletion.
+   * Blocks deletion while active bookings exist, then transactionally anonymizes
+   * PII across User, Vehicles, DriverKyc, and Host records while preserving ledger integrity.
+   */
+  async deleteAccount(userId: string): Promise<{
+    deleted: true;
+    userId: string;
+    isAnonymized: boolean;
+    anonymizedAt: string;
+  }> {
+    const ACTIVE_STATUSES = ['created', 'pending', 'confirmed', 'active'];
+    const existing = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        bookings: { where: { deletedAt: null } },
+        vehicles: true,
+        host: true,
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundError('User not found');
+    }
+
+    const hasActiveDriverBooking = existing.bookings.some((b) =>
+      ACTIVE_STATUSES.includes(String(b.status)),
+    );
+
+    let hasActiveHostBooking = false;
+    if (existing.host) {
+      const hostBookings = await this.prisma.booking.findMany({
+        where: { hostId: existing.host.id, deletedAt: null },
+      });
+      hasActiveHostBooking = hostBookings.some((b) =>
+        ACTIVE_STATUSES.includes(String(b.status)),
+      );
+    }
+
+    if (hasActiveDriverBooking || hasActiveHostBooking) {
+      throw new ValidationError(
+        'Cannot delete account while you have active or upcoming bookings. Please complete or cancel them first.',
+      );
+    }
+
+    if (existing.isAnonymized) {
+      return {
+        deleted: true,
+        userId,
+        isAnonymized: true,
+        anonymizedAt: existing.anonymizedAt
+          ? existing.anonymizedAt.toISOString()
+          : new Date().toISOString(),
+      };
+    }
+
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          name: 'Anonymized User',
+          phone: `ANON_${existing.id}`,
+          email: null,
+          isActive: false,
+          isAnonymized: true,
+          anonymizedAt: now,
+          deletedAt: now,
+        },
+      });
+
+      for (const vehicle of existing.vehicles) {
+        await tx.vehicle.update({
+          where: { id: vehicle.id },
+          data: {
+            licensePlate: `ANON_${vehicle.id}`,
+            make: null,
+            model: null,
+            color: null,
+            rcNumber: null,
+            rcDocumentUrl: null,
+            insuranceNumber: null,
+            deletedAt: now,
+          },
+        });
+      }
+
+      await tx.driverKyc.deleteMany({ where: { userId } });
+
+      if (existing.host) {
+        await tx.host.update({
+          where: { id: existing.host.id },
+          data: {
+            businessName: 'Anonymized Host',
+            panNumber: null,
+            bankAccountNumber: null,
+            ifscCode: null,
+            kycFullName: null,
+            kycPhone: null,
+            govIdNumberMasked: null,
+            govIdDocumentUrl: null,
+            ownershipDocumentUrl: null,
+            addressProofUrl: null,
+            plotPhotoUrls: [],
+            upiId: null,
+            isAnonymized: true,
+            deletedAt: now,
+          },
+        });
+
+        await tx.parkingSpace.updateMany({
+          where: { hostId: existing.host.id },
+          data: { status: 'inactive' },
+        });
+      }
+    });
+
+    return {
+      deleted: true,
+      userId,
+      isAnonymized: true,
+      anonymizedAt: now.toISOString(),
+    };
   }
 
   /**

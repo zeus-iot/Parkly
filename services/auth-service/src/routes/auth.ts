@@ -295,11 +295,27 @@ const handleUpdateProfile = async (req: Request, res: Response, next: NextFuncti
   }
 };
 
-// --- GET / PATCH /auth/me and /auth/profile ---
+// --- GET / PATCH / DELETE /auth/me and /auth/profile ---
+const handleDeleteAccount = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await userService.deleteAccount(req.user!.sub);
+    logger.info({ userId: req.user!.sub }, 'User completed self-service DPDPA account deletion');
+    res.status(200).json({
+      success: true,
+      data: result,
+      meta: { requestId: req.requestId || '', timestamp: new Date().toISOString() },
+    } as ApiResponse);
+  } catch (err) {
+    next(err);
+  }
+};
+
 authRouter.get('/me', authenticate, handleGetProfile);
 authRouter.patch('/me', authenticate, handleUpdateProfile);
+authRouter.delete('/me', authenticate, handleDeleteAccount);
 authRouter.get('/profile', authenticate, handleGetProfile);
 authRouter.patch('/profile', authenticate, handleUpdateProfile);
+authRouter.delete('/profile', authenticate, handleDeleteAccount);
 
 // --- GET /auth/vehicles ---
 authRouter.get('/vehicles', authenticate, async (req: Request, res: Response, next: NextFunction) => {
