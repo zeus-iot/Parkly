@@ -32,6 +32,7 @@ import { useDriverStore } from '../../src/store/driver.store';
 import { classifyApiError } from '../../src/utils/apiErrors';
 import { scheduleBookingReminderNotification } from '../../src/services/notifications';
 import { DEMO_HOST_ID } from '../../src/data/demoFixtures';
+import { isSafeResourceId, sanitizeRouteParam } from '../../src/utils/deepLink';
 
 const HOLD_DURATION_SECONDS = 15 * 60; // 15-minute checkout reservation hold
 const INDIAN_PLATE_REGEX = /^[A-Z]{2}[0-9]{2}[A-Z]{1,2}[0-9]{4}$/;
@@ -59,27 +60,26 @@ function formatHoldClock(seconds: number): string {
 }
 
 export default function BookingCreateScreen() {
-  const {
-    spaceId,
-    spaceName,
-    hostId,
-    hours,
-    totalAmount,
-    hourlyRate,
-    arrivalTime,
-    spaceType,
-    entryInstructions,
-  } = useLocalSearchParams<{
-    spaceId: string;
-    spaceName: string;
-    hostId?: string;
-    hours: string;
-    totalAmount: string;
-    hourlyRate: string;
-    arrivalTime?: string;
-    spaceType?: string;
-    entryInstructions?: string;
+  const params = useLocalSearchParams<{
+    spaceId?: string | string[];
+    spaceName?: string | string[];
+    hostId?: string | string[];
+    hours?: string | string[];
+    totalAmount?: string | string[];
+    hourlyRate?: string | string[];
+    arrivalTime?: string | string[];
+    spaceType?: string | string[];
+    entryInstructions?: string | string[];
   }>();
+  const spaceId = sanitizeRouteParam(params.spaceId) ?? '';
+  const spaceName = sanitizeRouteParam(params.spaceName) ?? '';
+  const hostId = sanitizeRouteParam(params.hostId);
+  const hours = sanitizeRouteParam(params.hours) ?? '';
+  const totalAmount = sanitizeRouteParam(params.totalAmount) ?? '';
+  const hourlyRate = sanitizeRouteParam(params.hourlyRate) ?? '';
+  const arrivalTime = sanitizeRouteParam(params.arrivalTime);
+  const spaceType = sanitizeRouteParam(params.spaceType);
+  const entryInstructions = sanitizeRouteParam(params.entryInstructions);
 
   const isDemoMode = useAuthStore((s) => s.isDemoMode);
   const vehicles = useDriverStore((s) => s.vehicles);
@@ -174,11 +174,13 @@ export default function BookingCreateScreen() {
   const parsedHours = Number(hours || 1);
   const parsedHourlyRate = Number(hourlyRate || (parsedAmount > 0 ? parsedAmount / parsedHours : 40));
   const hasValidParams =
-    Boolean(spaceId) &&
+    isSafeResourceId(spaceId) &&
+    (!hostId || isSafeResourceId(hostId)) &&
     Number.isFinite(parsedAmount) &&
     parsedAmount > 0 &&
     Number.isFinite(parsedHours) &&
-    parsedHours > 0;
+    parsedHours > 0 &&
+    parsedHours <= 720;
 
   if (!hasValidParams) {
     return (
@@ -966,11 +968,13 @@ export default function BookingCreateScreen() {
       <Modal
         visible={upiSheetOpen && Boolean(pendingOrder)}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="slide"
         onRequestClose={() => !authorizingPayment && setUpiSheetOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
           style={styles.modalBackdrop}
         >
           <View

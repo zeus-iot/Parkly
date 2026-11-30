@@ -7,40 +7,41 @@ import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, theme } from '../../src/constants/theme';
 import { ENTER_FADE_UP, PressScale } from '../../src/components/Motion';
+import { isSafeResourceId, sanitizeRouteParam } from '../../src/utils/deepLink';
 
 export default function PaymentFailedScreen() {
-  const {
-    spaceId,
-    spaceName,
-    hostId,
-    hours,
-    totalAmount,
-    hourlyRate,
-    amount,
-    reason,
-  } = useLocalSearchParams<{
-    spaceId?: string;
-    spaceName?: string;
-    hostId?: string;
-    hours?: string;
-    totalAmount?: string;
-    hourlyRate?: string;
-    amount?: string;
-    reason?: string;
+  const params = useLocalSearchParams<{
+    spaceId?: string | string[];
+    spaceName?: string | string[];
+    hostId?: string | string[];
+    hours?: string | string[];
+    totalAmount?: string | string[];
+    hourlyRate?: string | string[];
+    amount?: string | string[];
+    reason?: string | string[];
   }>();
+  const spaceId = sanitizeRouteParam(params.spaceId);
+  const spaceName = sanitizeRouteParam(params.spaceName);
+  const hostId = sanitizeRouteParam(params.hostId);
+  const hours = sanitizeRouteParam(params.hours);
+  const totalAmount = sanitizeRouteParam(params.totalAmount);
+  const hourlyRate = sanitizeRouteParam(params.hourlyRate);
+  const amount = sanitizeRouteParam(params.amount);
+  const reason = sanitizeRouteParam(params.reason);
 
   const insets = useSafeAreaInsets();
   const parsedAmount = Number(amount || totalAmount || 0);
   const displayAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? Math.round(parsedAmount) : 84;
 
   const handleRetryPayment = () => {
-    if (spaceId && Number(totalAmount) > 0) {
+    const safeHostId = hostId && isSafeResourceId(hostId) ? hostId : 'host-chennai-001';
+    if (isSafeResourceId(spaceId) && Number(totalAmount) > 0) {
       router.replace({
         pathname: '/booking/create',
         params: {
           spaceId,
           spaceName: spaceName || 'Chennai Parking Complex',
-          hostId: hostId || 'host-chennai-001',
+          hostId: safeHostId,
           hours: hours || '2',
           totalAmount: String(totalAmount),
           hourlyRate: hourlyRate || '40',

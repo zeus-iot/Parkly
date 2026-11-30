@@ -122,6 +122,8 @@ export function SearchFilterBar({
       <Modal
         visible={sheetOpen}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="slide"
         onRequestClose={() => setSheetOpen(false)}
       >

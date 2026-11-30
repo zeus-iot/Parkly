@@ -5,10 +5,11 @@
 
 import { create } from 'zustand';
 import { authApi, tokenStorage } from '../api/client';
-import { cacheGet, cacheSet, cacheRemove, CACHE_KEYS } from '../utils/cache';
+import { cacheClearParklyData, cacheGet, cacheSet, cacheRemove, CACHE_KEYS } from '../utils/cache';
 import { classifyApiError } from '../utils/apiErrors';
 import { DEMO_USER, DEMO_VEHICLES, createDemoBookings } from '../data/demoFixtures';
 import { registerForPushNotificationsAsync } from '../services/notifications';
+import { clearRestoreCredentialState } from '../services/restoreCredentials';
 
 export interface AuthUser {
   id: string;
@@ -32,6 +33,7 @@ export interface AuthState {
   requestOtp: (phone: string) => Promise<string | undefined>;
   verifyOtp: (phone: string, otp: string, name?: string) => Promise<void>;
   updateProfile: (payload: { name?: string; email?: string | null }) => Promise<AuthUser>;
+  deleteAccount: () => Promise<void>;
   logout: () => Promise<void>;
   loadUser: () => Promise<void>;
   setOfflineStatus: (offline: boolean) => void;
@@ -170,6 +172,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     return updatedUser;
   },
 
+  deleteAccount: async () => {
+    if (!get().isDemoMode) {
+      await authApi.deleteMe();
+    }
+    await get().logout();
+    await cacheClearParklyData();
+  },
+
   logout: async () => {
     try {
       await tokenStorage.remove('access_token');
@@ -177,6 +187,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch {
       // Ignore secure store cleanup errors
     }
+    await clearRestoreCredentialState().catch(() => false);
     await cacheRemove(CACHE_KEYS.DEMO_MODE);
     await cacheRemove(CACHE_KEYS.USER_PROFILE);
     await cacheRemove(CACHE_KEYS.RECENT_BOOKINGS);
@@ -229,6 +240,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           await Promise.all([
             tokenStorage.remove('access_token'),
             tokenStorage.remove('refresh_token'),
+            clearRestoreCredentialState().catch(() => false),
           ]);
           set({ user: null, isAuthenticated: false, isOffline: false, isHydrated: true });
         } else if (cachedUser) {

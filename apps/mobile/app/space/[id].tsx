@@ -14,6 +14,7 @@ import { computeArrivalIso, useSearchStore } from '../../src/store/search.store'
 import { DEMO_SPACES, getSpaceTypeMeta } from '../../src/data/demoFixtures';
 import { cacheGet, CACHE_KEYS } from '../../src/utils/cache';
 import { classifyApiError, type ClassifiedApiError } from '../../src/utils/apiErrors';
+import { isSafeResourceId, sanitizeRouteParam } from '../../src/utils/deepLink';
 
 interface SpaceDetails {
   id: string;
@@ -38,11 +39,14 @@ const SECURITY_LABELS: Record<string, string> = {
 };
 
 export default function SpaceDetailScreen() {
-  const { id, hours, arrivalTime } = useLocalSearchParams<{
-    id: string;
-    hours?: string;
-    arrivalTime?: string;
+  const params = useLocalSearchParams<{
+    id?: string | string[];
+    hours?: string | string[];
+    arrivalTime?: string | string[];
   }>();
+  const id = sanitizeRouteParam(params.id) ?? '';
+  const hours = sanitizeRouteParam(params.hours);
+  const arrivalTime = sanitizeRouteParam(params.arrivalTime);
   const initialDuration = (() => {
     const parsed = Number(hours);
     if (Number.isFinite(parsed) && [1, 2, 3, 4, 6, 8].includes(parsed)) {
@@ -64,7 +68,7 @@ export default function SpaceDetailScreen() {
   const insets = useSafeAreaInsets();
 
   const loadSpace = useCallback(async () => {
-    if (!id || id === 'not-found' || id === 'unavailable') {
+    if (!isSafeResourceId(id) || id === 'not-found' || id === 'unavailable') {
       setSpace(null);
       setLoadError(null);
       setLoading(false);

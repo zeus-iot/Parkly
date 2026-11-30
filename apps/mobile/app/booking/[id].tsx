@@ -26,6 +26,7 @@ import { useAuthStore } from '../../src/store/auth.store';
 import { createDemoBookings, DEMO_SPACES, getSpaceTypeMeta } from '../../src/data/demoFixtures';
 import { classifyApiError, type ClassifiedApiError } from '../../src/utils/apiErrors';
 import { scheduleBookingReminderNotification } from '../../src/services/notifications';
+import { isSafeResourceId, sanitizeRouteParam } from '../../src/utils/deepLink';
 
 interface BookingDetail {
   id: string;
@@ -177,7 +178,12 @@ function getLiveSessionStatus(booking: BookingDetail, nowMs: number): {
 }
 
 export default function BookingDetailScreen() {
-  const { id, fromCheckout } = useLocalSearchParams<{ id: string; fromCheckout?: string }>();
+  const params = useLocalSearchParams<{
+    id?: string | string[];
+    fromCheckout?: string | string[];
+  }>();
+  const id = sanitizeRouteParam(params.id) ?? '';
+  const fromCheckout = sanitizeRouteParam(params.fromCheckout);
   const [booking, setBooking] = useState<BookingDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
@@ -216,8 +222,9 @@ export default function BookingDetailScreen() {
   }, []);
 
   const loadBooking = useCallback(async () => {
-    if (!id) {
+    if (!isSafeResourceId(id)) {
       setBooking(null);
+      setLoadError(null);
       setLoading(false);
       return;
     }

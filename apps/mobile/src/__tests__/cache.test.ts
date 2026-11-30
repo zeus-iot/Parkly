@@ -13,7 +13,13 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   }),
 }));
 
-import { CACHE_KEYS, cacheGet, cacheSet, cacheClearParklyData } from '../utils/cache';
+import {
+  CACHE_KEYS,
+  MAX_CACHE_ENTRY_CHARS,
+  cacheGet,
+  cacheSet,
+  cacheClearParklyData,
+} from '../utils/cache';
 
 describe('Parkly AsyncStorage cache utility', () => {
   beforeEach(() => {
@@ -44,5 +50,23 @@ describe('Parkly AsyncStorage cache utility', () => {
     await cacheClearParklyData();
     expect(await cacheGet(CACHE_KEYS.USER_PROFILE)).toBeNull();
     expect(await cacheGet(CACHE_KEYS.VEHICLES)).toBeNull();
+  });
+
+  it('evicts oversized or malformed cache entries instead of stalling startup JSON parse', async () => {
+    const oversized = 'x'.repeat(MAX_CACHE_ENTRY_CHARS + 100);
+    await cacheSet(CACHE_KEYS.CACHED_SPACES, oversized);
+    expect(mockMemoryMap.has(CACHE_KEYS.CACHED_SPACES)).toBe(false);
+
+    mockMemoryMap.set(CACHE_KEYS.CACHED_SPACES, oversized);
+    expect(await cacheGet(CACHE_KEYS.CACHED_SPACES)).toBeNull();
+    expect(mockMemoryMap.has(CACHE_KEYS.CACHED_SPACES)).toBe(false);
+
+    mockMemoryMap.set(CACHE_KEYS.USER_PROFILE, '42');
+    expect(await cacheGet(CACHE_KEYS.USER_PROFILE)).toBeNull();
+    expect(mockMemoryMap.has(CACHE_KEYS.USER_PROFILE)).toBe(false);
+
+    mockMemoryMap.set(CACHE_KEYS.SAVED_PLACES, '{corrupted-json');
+    expect(await cacheGet(CACHE_KEYS.SAVED_PLACES)).toBeNull();
+    expect(mockMemoryMap.has(CACHE_KEYS.SAVED_PLACES)).toBe(false);
   });
 });

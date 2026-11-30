@@ -36,8 +36,11 @@
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",
         "POST_NOTIFICATIONS",
-        "CAMERA",
-        "READ_MEDIA_IMAGES"
+        "CAMERA"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "web": {
@@ -51,7 +54,8 @@
         "expo-image-picker",
         {
           "photosPermission": "Allow Parkly to attach parking plot photos, RC Book, and Driving Licence documents.",
-          "cameraPermission": "Allow Parkly to capture photos of your parking plot, Driving Licence, and RC Book."
+          "cameraPermission": "Allow Parkly to capture photos of your parking plot, Driving Licence, and RC Book.",
+          "microphonePermission": false
         }
       ],
       [
@@ -67,7 +71,8 @@
           "defaultChannel": "parkly_default"
         }
       ],
-      "@maplibre/maplibre-react-native"
+      "@maplibre/maplibre-react-native",
+      "./plugins/withParklyAndroid"
     ],
     "scheme": "parkly"
   }

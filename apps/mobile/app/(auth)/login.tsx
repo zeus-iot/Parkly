@@ -115,6 +115,11 @@ export default function LoginScreen() {
               <Ionicons name="alert-circle-outline" size={18} color={colors.danger} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.errorText}>{error}</Text>
+                {lastFailure?.kind === 'offline' && (
+                  <Text style={styles.statusLink} onPress={() => void handleEnterDemoDirectly()}>
+                    Offline? Launch Driver Demo Now →
+                  </Text>
+                )}
                 {lastFailure?.statusRoute && (
                   <Text style={styles.statusLink} onPress={() => router.push(lastFailure.statusRoute!)}>
                     Open Service Status &amp; Diagnostics →
@@ -171,18 +176,16 @@ export default function LoginScreen() {
             />
           </View>
 
-          {isDemoMode && (
-            <PressScale
-              onPress={handleEnterDemoDirectly}
-              style={styles.demoEnterBtn}
-              contentStyle={styles.demoEnterContent}
-              rippleColor={colors.rippleLight}
-              haptic="medium"
-            >
-              <Ionicons name="sparkles-outline" size={17} color={colors.white} />
-              <Text style={styles.demoEnterText}>Enter Driver Demo</Text>
-            </PressScale>
-          )}
+          <PressScale
+            onPress={handleEnterDemoDirectly}
+            style={styles.demoEnterBtn}
+            contentStyle={styles.demoEnterContent}
+            rippleColor={colors.rippleLight}
+            haptic="medium"
+          >
+            <Ionicons name="sparkles-outline" size={17} color={colors.white} />
+            <Text style={styles.demoEnterText}>Enter Driver Demo (Offline)</Text>
+          </PressScale>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

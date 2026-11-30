@@ -11,6 +11,7 @@ import { useAuthStore } from '../src/store/auth.store';
 import { colors, theme } from '../src/constants/theme';
 import { PressScale } from '../src/components/Motion';
 import { configureNotifications } from '../src/services/notifications';
+import { isSafeResourceId, sanitizeDriverNotificationRoute } from '../src/utils/deepLink';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -73,18 +74,21 @@ export default function RootLayout() {
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data as
-        | { bookingId?: string; route?: string }
+        | { bookingId?: unknown; route?: unknown }
         | undefined;
-      if (data?.bookingId) {
+      if (typeof data?.bookingId === 'string' && isSafeResourceId(data.bookingId)) {
         router.push({ pathname: '/booking/[id]', params: { id: data.bookingId } });
-      } else if (data?.route) {
-        router.push(data.route as '/(tabs)/bookings');
+      } else {
+        const safeRoute = sanitizeDriverNotificationRoute(data?.route);
+        if (safeRoute) {
+          router.push(safeRoute as '/(tabs)/bookings');
+        }
       }
     });
 
     const fallbackTimer = setTimeout(() => {
       SplashScreen.hideAsync().catch(() => {});
-    }, 400);
+    }, 250);
 
     return () => {
       clearTimeout(fallbackTimer);
@@ -124,6 +128,7 @@ export default function RootLayout() {
         <Stack.Screen name="profile/payment-methods" options={{ title: 'UPI & Payment Methods', headerShown: false }} />
         <Stack.Screen name="status/[type]" options={{ title: 'Service Notice', headerShown: false }} />
         <Stack.Screen name="legal" options={{ title: 'Terms & DPDPA Privacy', headerShown: false }} />
+        <Stack.Screen name="delete-account" options={{ title: 'Delete Account', headerShown: false }} />
         <Stack.Screen name="support" options={{ title: 'Chennai Help Center', headerShown: false }} />
       </Stack>
     </GestureHandlerRootView>

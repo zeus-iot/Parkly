@@ -7,13 +7,18 @@ import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, theme } from '../../src/constants/theme';
 import { ENTER_FADE_UP, PressScale } from '../../src/components/Motion';
+import { isSafeResourceId, sanitizeRouteParam } from '../../src/utils/deepLink';
 
 export default function BookingExpiredScreen() {
-  const { bookingId, spaceName, zone } = useLocalSearchParams<{
-    bookingId?: string;
-    spaceName?: string;
-    zone?: string;
+  const params = useLocalSearchParams<{
+    bookingId?: string | string[];
+    spaceName?: string | string[];
+    zone?: string | string[];
   }>();
+  const rawBookingId = sanitizeRouteParam(params.bookingId);
+  const bookingId = isSafeResourceId(rawBookingId) ? rawBookingId : undefined;
+  const spaceName = sanitizeRouteParam(params.spaceName);
+  const zone = sanitizeRouteParam(params.zone);
   const insets = useSafeAreaInsets();
 
   return (

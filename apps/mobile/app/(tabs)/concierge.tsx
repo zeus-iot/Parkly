@@ -22,6 +22,7 @@ import { colors, theme } from '../../src/constants/theme';
 import { PressScale, triggerHaptic } from '../../src/components/Motion';
 import { DEMO_SPACES, getSpaceTypeMeta } from '../../src/data/demoFixtures';
 import { classifyApiError, type ClassifiedApiError } from '../../src/utils/apiErrors';
+import { isSafeExternalNavUrl } from '../../src/utils/deepLink';
 
 interface Recommendation {
   spaceId: string;
@@ -350,9 +351,12 @@ export default function ConciergeScreen() {
   };
 
   const handleOpenNav = (deepLink?: string) => {
-    if (!deepLink) return;
+    if (!isSafeExternalNavUrl(deepLink)) {
+      Linking.openURL('https://maps.google.com/?q=Chennai').catch(() => {});
+      return;
+    }
     Linking.openURL(deepLink).catch(() => {
-      Linking.openURL('https://maps.google.com/?q=Chennai');
+      Linking.openURL('https://maps.google.com/?q=Chennai').catch(() => {});
     });
   };
 
@@ -461,7 +465,7 @@ export default function ConciergeScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
     >
       {isDemoMode ? (

@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -144,6 +145,15 @@ export default function NotificationPrefsScreen() {
         Alert.alert(
           'Permission Required',
           'Enable notifications for Parkly in Android Settings to receive gate and checkout alerts.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Open Settings',
+              onPress: () => {
+                Linking.openSettings().catch(() => {});
+              },
+            },
+          ],
         );
         return;
       }

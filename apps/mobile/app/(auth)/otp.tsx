@@ -18,9 +18,12 @@ import { useAuthStore } from '../../src/store/auth.store';
 import { colors, theme } from '../../src/constants/theme';
 import { ENTER_FADE_UP, PressScale, triggerHaptic } from '../../src/components/Motion';
 import { classifyApiError, type ClassifiedApiError } from '../../src/utils/apiErrors';
+import { sanitizeRouteParam } from '../../src/utils/deepLink';
 
 export default function OtpScreen() {
-  const { phone, devOtp } = useLocalSearchParams<{ phone: string; devOtp?: string }>();
+  const params = useLocalSearchParams<{ phone?: string | string[]; devOtp?: string | string[] }>();
+  const phone = sanitizeRouteParam(params.phone);
+  const devOtp = sanitizeRouteParam(params.devOtp);
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [name, setName] = useState('');
   const [lastFailure, setLastFailure] = useState<ClassifiedApiError | null>(null);
@@ -29,10 +32,10 @@ export default function OtpScreen() {
   const insets = useSafeAreaInsets();
 
   React.useEffect(() => {
-    if (devOtp && devOtp.length === 6) {
+    if (devOtp && /^\d{6}$/.test(devOtp) && (__DEV__ || isDemoMode)) {
       setOtp(devOtp.split(''));
     }
-  }, [devOtp]);
+  }, [devOtp, isDemoMode]);
 
   const handleOtpChange = (value: string, index: number) => {
     const clean = value.replace(/\D/g, '');

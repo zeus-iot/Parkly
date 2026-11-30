@@ -23,6 +23,7 @@ import {
   useSearchStore,
 } from '../../src/store/search.store';
 import { OfflineBanner } from '../../src/components/OfflineBanner';
+import { sanitizeRouteParam } from '../../src/utils/deepLink';
 import { SearchFilterBar } from '../../src/components/SearchFilterBar';
 import { colors, theme } from '../../src/constants/theme';
 import {
@@ -48,7 +49,8 @@ export interface SpaceResult {
 }
 
 export default function HomeScreen() {
-  const { area } = useLocalSearchParams<{ area?: string }>();
+  const params = useLocalSearchParams<{ area?: string | string[] }>();
+  const area = sanitizeRouteParam(params.area)?.slice(0, 80);
   const {
     query,
     arrivalOffsetMinutes,

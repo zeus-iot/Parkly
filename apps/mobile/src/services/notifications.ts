@@ -35,6 +35,7 @@ export function configureNotifications(): void {
 
 export interface PushRegistrationResult {
   granted: boolean;
+  canAskAgain?: boolean;
   token?: string;
   platform: 'android' | 'ios' | 'expo' | 'web';
   registeredOnServer: boolean;
@@ -60,17 +61,20 @@ export async function registerForPushNotificationsAsync(
   configureNotifications();
 
   try {
-    const { status: existingStatus } = await Notifications.getPermissionsAsync();
-    let finalStatus = existingStatus;
+    const existing = await Notifications.getPermissionsAsync();
+    let finalStatus = existing.status;
+    let canAskAgain = existing.canAskAgain;
 
-    if (existingStatus !== 'granted') {
-      const { status } = await Notifications.requestPermissionsAsync();
-      finalStatus = status;
+    if (finalStatus !== 'granted' && existing.canAskAgain !== false) {
+      const requested = await Notifications.requestPermissionsAsync();
+      finalStatus = requested.status;
+      canAskAgain = requested.canAskAgain;
     }
 
     if (finalStatus !== 'granted') {
       return {
         granted: false,
+        canAskAgain,
         platform: Platform.OS === 'android' ? 'android' : 'ios',
         registeredOnServer: false,
       };
@@ -181,6 +185,7 @@ export async function sendTestLocalNotification(): Promise<boolean> {
   try {
     const perms = await Notifications.getPermissionsAsync();
     if (perms.status !== 'granted') {
+      if (perms.canAskAgain === false) return false;
       const req = await Notifications.requestPermissionsAsync();
       if (req.status !== 'granted') return false;
     }

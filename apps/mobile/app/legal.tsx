@@ -78,12 +78,24 @@ export default function LegalScreen() {
           contentStyle={styles.btnInner}
           rippleColor={colors.rippleLight}
           haptic="medium"
+          onPress={() => router.push('/delete-account')}
+        >
+          <Ionicons name="trash-outline" size={18} color={colors.white} />
+          <Text style={styles.dpoBtnText}>Delete Account &amp; Data (DPDPA)</Text>
+        </PressScale>
+
+        <PressScale
+          style={styles.outlineBtn}
+          contentStyle={styles.btnInner}
+          haptic="light"
           onPress={() => {
-            Linking.openURL('mailto:privacy@parkly.app?subject=DPDPA%20Data%20Erasure%20Request').catch(() => {});
+            Linking.openURL('https://parkly.app/delete-account').catch(() => {
+              Linking.openURL('mailto:privacy@parkly.app?subject=DPDPA%20Data%20Erasure%20Request').catch(() => {});
+            });
           }}
         >
-          <Ionicons name="mail-outline" size={18} color={colors.white} />
-          <Text style={styles.dpoBtnText}>Request DPDPA Data Export or Erasure</Text>
+          <Ionicons name="globe-outline" size={18} color={colors.navy} />
+          <Text style={styles.outlineBtnText}>Web Deletion Portal · parkly.app</Text>
         </PressScale>
       </ScrollView>
     </View>
@@ -142,6 +154,13 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     marginTop: 4,
   },
+  outlineBtn: {
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    overflow: 'hidden',
+  },
   btnInner: {
     minHeight: 50,
     flexDirection: 'row',
@@ -151,4 +170,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   dpoBtnText: { color: colors.white, fontSize: 14.5, fontWeight: '800' },
+  outlineBtnText: { color: colors.navy, fontSize: 14, fontWeight: '700' },
 });

@@ -29,6 +29,10 @@ jest.mock('../services/notifications', () => ({
   })),
 }));
 
+jest.mock('../services/restoreCredentials', () => ({
+  clearRestoreCredentialState: jest.fn(async () => true),
+}));
+
 jest.mock('../api/client', () => {
   const realTokenStorage = {
     get: jest.fn(async (key: string) => mockSecureMemory.get(key) ?? null),
@@ -46,6 +50,7 @@ jest.mock('../api/client', () => {
       verifyOtp: jest.fn(),
       getMe: jest.fn(),
       updateMe: jest.fn(),
+      deleteMe: jest.fn(),
     },
   };
 });
@@ -53,6 +58,7 @@ jest.mock('../api/client', () => {
 import { authApi, tokenStorage } from '../api/client';
 import { useAuthStore } from '../store/auth.store';
 import { DEMO_USER } from '../data/demoFixtures';
+import { clearRestoreCredentialState } from '../services/restoreCredentials';
 
 describe('useAuthStore — strict real errors & opt-in Demo Mode', () => {
   beforeEach(() => {
@@ -137,8 +143,40 @@ describe('useAuthStore — strict real errors & opt-in Demo Mode', () => {
     await useAuthStore.getState().loadUser();
 
     expect(mockSecureMemory.has('access_token')).toBe(false);
+    expect(clearRestoreCredentialState).toHaveBeenCalled();
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
     expect(useAuthStore.getState().isHydrated).toBe(true);
+  });
+
+  it('calls authApi.deleteMe and clears tokens, all driver caches, and restore credentials on deleteAccount', async () => {
+    mockSecureMemory.set('access_token', 'live-jwt');
+    mockSecureMemory.set('refresh_token', 'live-refresh');
+    mockMemoryStorage.set('@parkly/user_profile', JSON.stringify({ timestamp: Date.now(), data: { id: 'u1' } }));
+    mockMemoryStorage.set('@parkly/saved_places', JSON.stringify({ timestamp: Date.now(), data: [{ id: 'sp-1' }] }));
+    mockMemoryStorage.set('@parkly/driver_kyc', JSON.stringify({ timestamp: Date.now(), data: { status: 'approved' } }));
+    (authApi.deleteMe as jest.Mock).mockResolvedValueOnce({ data: { success: true } });
+    useAuthStore.setState({ user: { id: 'u1', name: 'Priya', phone: '+919876543210', role: 'driver' }, isAuthenticated: true, isDemoMode: false });
+
+    await useAuthStore.getState().deleteAccount();
+
+    expect(authApi.deleteMe).toHaveBeenCalledTimes(1);
+    expect(clearRestoreCredentialState).toHaveBeenCalled();
+    expect(mockSecureMemory.has('access_token')).toBe(false);
+    expect(mockMemoryStorage.has('@parkly/saved_places')).toBe(false);
+    expect(mockMemoryStorage.has('@parkly/driver_kyc')).toBe(false);
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().user).toBeNull();
+  });
+
+  it('skips authApi.deleteMe in Demo Mode and clears demo session cleanly', async () => {
+    await useAuthStore.getState().enterDemoMode('+919876543210');
+
+    await useAuthStore.getState().deleteAccount();
+
+    expect(authApi.deleteMe).not.toHaveBeenCalled();
+    expect(clearRestoreCredentialState).toHaveBeenCalled();
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().isDemoMode).toBe(false);
   });
 
   it('hydrates cached user and token immediately without waiting for slow /auth/me', async () => {
